@@ -26,9 +26,9 @@
 #User inputs ----
 #_____________________________________________________________________
 pristar_config <- tidytable::fread("/config_folder/pristar_config.csv")
-regrid_option <- pristar_config$REGRID_ALGORITHM #can be N for near, B for bilinear, C for cubic
 full_230_bands <- pristar_config$INTERPOLATE_BAD_BANDS
 bands_for_coreg <- pristar_config$BAND_FOR_COREGISTRATION
+prisma_res <- pristar_config$RESOLUTION
 shift <- pristar_config$RIGID_SHIFT
 shift_x <- pristar_config$SHIFT_X
 shift_y <- pristar_config$SHIFT_Y
@@ -36,6 +36,7 @@ n_threads <- as.integer(Sys.getenv("N_CPUS"))
 aod_fixed <- pristar_config$AOD_FIXED
 pristar_version <- as.numeric(Sys.getenv("PRISTAR_VERSION_NUMBER"))
 procedure_order <- strsplit(pristar_config$PROCESSING_LINE, split = ",")[[1]]
+target_epsg <- paste0("epsg:",pristar_config$TARGET_EPSG)
 
 INPUTFOLDER = "/space"
 OUTPUTFOLDER = "/config_folder/output"
@@ -49,6 +50,9 @@ source("/config_folder/functions.R")
 folder_structure_creation(INPUTFOLDER = INPUTFOLDER,
                           OUTPUTFOLDER = OUTPUTFOLDER)
 
+dtm_path = paste0(OUTPUTFOLDER,"/DTM.tif")
+aoi_path = paste0(OUTPUTFOLDER,"/AOI.gpkg")
+
 #coregistration band identification
 coreg_band_db <- data.frame(user_band_name = c("N","R","G","B"),
            s2_band = c("B08_10m","B04_10m","B03_10m","B02_10m"),
@@ -56,7 +60,17 @@ coreg_band_db <- data.frame(user_band_name = c("N","R","G","B"),
   tidytable::as_tidytable() |>
   tidytable::filter(user_band_name == bands_for_coreg)
 
-#input folder identification
+PRS_band_for_coreg <- coreg_band_db$prs_band
+
+#define writing options for raster images
+wopt <- base::list(filetype="GTiff", progress=FALSE, memfrac=0, gdal=c("COMPRESS=DEFLATE", "PREDICTOR=2", "ZLEVEL=6", "INTERLEAVE=PIXEL", "BIGTIFF=YES", "TILED=YES", "BLOCKXSIZE=128", "BLOCKYSIZE=128", "COPY_SRC_OVERVIEWS=NO", "NUM_THREADS=ALL_CPUS"),
+                   #FF
+                   # evaluate the need to introducing already a scale factor and offset for the bands (just uncomment the following). 
+                   # NB: può essere necessario suppressWarnings() per le funzioni che scrivono i file, per evitare warnings legati al range di valori che va al difuori del datatype (outliers)
+                   # datatype="INT2S", offset=0, scale=0.0001, NAflag=-32768,
+                   overwrite = TRUE)
+
+#output folder identification
 root_folders <- list.dirs(path = OUTPUTFOLDER,
                           recursive = F)
 
@@ -68,7 +82,6 @@ PRISTAR_processing <- function(root_folder,
                                shift,
                                coreg_band_db,
                                full_230_bands,
-                               regrid_option,
                                dem_path,
                                vect_path){
   out_folder <-  paste(root_folder, "PRISTAR_processing", sep = "/")
@@ -192,98 +205,69 @@ PRISTAR_processing <- function(root_folder,
       output_cloud_path <- get_output_cloud_path(cloud_present_in_stack = cloud_present_in_stack,
                                                  output_file_path = output_file_path)
       
-      ##1.3.2.1 "coreg" or "ortho" operation ----
-      if(current_operation == "coreg" | current_operation == "ortho"){
-        if(current_operation == "coreg"){
-          dem <- F
-          print("COREG")
-        }else{
-          dem <- T
-          print("ORTHO")
-        }
+      ##1.3.2.1 "coreg" operation ----
+      if(current_operation == "coreg"){
+        #define extent
+        extent_wgs = terra::ext(full_layer)
+        extent_utm = terra::project(extent_wgs,terra::crs(full_layer),target_epsg)
+        vect_utm = terra::vect(extent_utm)
+        vect_utm_buff = terra::buffer(vect_utm,1000)
+        extent_vect_utm_buff = terra::ext(vect_utm_buff)
+        extent_MGRS <- terra::ext(c(floor(as.double(extent_vect_utm_uff[1])/prisma_res)*prisma_res, ceiling(as.double(extent_vect_utm_buff[2])/prisma_res)*prisma_res, floor(as.double(extent_vect_utm_buff[3])/prisma_res)*prisma_res, ceiling(as.double(extent_vect_utm_buff[4])/prisma_res)*prisma_res))
+        target_ext <- paste(as.double(extent_MGRS[1]), as.double(extent_MGRS[3]), as.double(extent_MGRS[2]), as.double(extent_MGRS[4]), sep=" ")
         
         if(!is.null(input_cloud_path) & !is.null(output_cloud_path)){
+          #procedure with cloud in stack
           cloud_layer <- terra::rast(input_cloud_path)
           full_layer <- terra::rast(input_file_path)
+          input_stack_path <- gsub("*.tif$","_stack.tif",input_file_path)
+          output_stack_path <- gsub("*.tif$","_stack.tif",output_file_path)
           terra::writeRaster(x = c(full_layer,cloud_layer),
-                             filename = gsub("*.tif$","_stack.tif",input_file_path),
+                             filename = input_stack_path,
                              overwrite = T)
           
-          coregistration_to_s2(s2_path = s2_path,
-                               input_file_path = gsub("*.tif$","_stack.tif",input_file_path),
-                               output_file_path = gsub("*.tif$","_stack.tif",output_file_path),
-                               dem = dem,
-                               dem_path = dem_path,
-                               product_type = product_type,
-                               PRS_band_for_coreg = coreg_band_db$prs_band,
-                               shift = shift,
-                               shift_x = shift_x,
-                               shift_y = shift_y)
+          coregistration_to_s2_FF(s2_path = s2_path,
+                                  input_file_path = input_stack_path,
+                                  output_file_path = output_stack_path,
+                                  target_epsg = target_epsg, 
+                                  target_ext = target_ext, 
+                                  PRS_band_for_coreg = PRS_band_for_coreg,
+                                  prisma_res = prisma_res,
+                                  shift_x = shift_x, 
+                                  shift_y = shift_y
+          )
           
-          read_full_plus_cloud <- terra::rast(gsub("*.tif$","_stack.tif",output_file_path))
+          #split reflectance and cloud mask
+          read_full_plus_cloud <- terra::rast(output_stack_path)
           cloud_layer <- terra::subset(x = read_full_plus_cloud, subset = c(terra::nlyr(read_full_plus_cloud)))
           full_layer <- terra::subset(x = read_full_plus_cloud, subset = c(1:(terra::nlyr(read_full_plus_cloud)-1)))
           terra::writeRaster(x = full_layer,
                              filename = output_file_path,
+                             wopt = wopt,
                              overwrite = T)
           terra::writeRaster(x = cloud_layer,
                              filename = output_cloud_path,
+                             wopt = wopt,
                              overwrite = T)
-          file.remove(gsub("*.tif$","_stack.tif",output_file_path))
-          file.remove(gsub("*.tif$","_stack.tif",input_file_path))
+          file.remove(input_stack_path)
+          file.remove(output_stack_path)
           file.remove(list.files(path = dirname(output_file_path),
                                  pattern = "*.xml$",
                                  full.names = T))
         }else{
-          coregistration_to_s2(s2_path = s2_path,
-                               input_file_path = input_file_path,
-                               output_file_path = output_file_path,
-                               dem = dem,
-                               dem_path = dem_path,
-                               product_type = product_type,
-                               PRS_band_for_coreg = coreg_band_db$prs_band,
-                               shift = shift,
-                               shift_x = shift_x,
-                               shift_y = shift_y)
+          #procedure without cloud in stack
+          coregistration_to_s2_FF(s2_path = s2_path,
+                                  input_file_path = input_file_path,
+                                  output_file_path = output_file_path,
+                                  target_epsg = target_epsg, 
+                                  target_ext = target_ext, 
+                                  PRS_band_for_coreg = PRS_band_for_coreg,
+                                  prisma_res = prisma_res,
+                                  shift_x = shift_x, 
+                                  shift_y = shift_y
+          )
         }
         
-        # if(validation_for_coreg){
-        #   base::dir.create(paste0(name_of_current_output_folder,"/validation"), recursive = T, showWarnings = F)
-        #   dem <- F
-        #   output_file <- paste0(name_of_current_output_folder,"/validation/prs_crs_translate_warp.tif")
-        #   if(current_operation == "coreg"){
-        #     input_file <- paste0(name_of_current_output_folder,"/prs_crs_translate_warp.tif")
-        #   }else{
-        #     input_file <- paste0(name_of_current_output_folder,"/raster_focal.tif")
-        #   }
-        #   coregistration_to_s2(s2_file,input_file,paste0(name_of_current_output_folder,"/validation"),dem,dem_path,product_type,PRS_band_for_coreg,all_wvl)
-        #   file.remove(output_file)
-        # }
-      }
-      
-      ##1.3.2.2 "regrid" operation ----
-      if(current_operation == "regrid"){
-        print("REGRID")
-        
-        if(regrid_option == "C"){
-          resample_type <- "cubicspline"
-        }else if(regrid_option == "B"){
-          resample_type <- "bilinear"
-        }else{
-          resample_type <- "near"
-        }
-        
-        if(!is.null(input_cloud_path) & !is.null(output_cloud_path)){
-          regrid_function(master_image_path = master_image_path,
-                          input_file_path = input_cloud_path, 
-                          output_file_path = output_cloud_path, 
-                          resample_type = resample_type)
-        }
-        
-        regrid_function(master_image_path = master_image_path,
-                        input_file_path = input_file_path, 
-                        output_file_path = output_file_path, 
-                        resample_type = resample_type)
       }
       
       ##1.3.2.3 "crop" operation ----
@@ -378,7 +362,6 @@ lapply(root_folders, PRISTAR_processing,
        shift = shift,
        coreg_band_db = coreg_band_db,
        full_230_bands = full_230_bands,
-       regrid_option = regrid_option,
        dem_path = DTM,
        vect_path = AOI)
 
