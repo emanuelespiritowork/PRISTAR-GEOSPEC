@@ -150,7 +150,8 @@ check_folder_chain <- function(name_of_current_output_folder,
 prismaread_function <- function(product_type, 
                                 he5_path, 
                                 unchained_out_folder,
-                                root_folder
+                                root_folder,
+                                wopt
                                 ){
   
   if(product_type == "L1"){
@@ -184,6 +185,10 @@ prismaread_function <- function(product_type,
     overwrite = T,
     ATCOR = T
   )
+  
+  compress_file(file_path = list.files(unchained_out_folder, full.names = T,
+                                       pattern = "*FULL.tif$"),
+                wopt = wopt)
   
   angle_file_path <- base::list.files(path = unchained_out_folder, pattern = "\\HCO.ang$", full.names = T, recursive = F)
   atcor_parameters(angle_file_path = angle_file_path, root_folder = root_folder, product_type = product_type)
@@ -291,6 +296,8 @@ isofit_atcor <- function(output_file_path,
                          PRISMA_wvl_info, 
                          root_folder,
                          n_threads,
+                         wopt,
+                         dtm_path,
                          PRISMA_angle_info,
                          aod_fixed){
   #####################
@@ -649,11 +656,11 @@ run_ISOFIT <- function(rdn, loc, obs, out_dir) {
 #cloud mask ----
 #_____________________________________________________________________
 cloud_mask <- function(cloud_path, 
-                       full_path
+                       full_path,
+                       wopt
                        ){
   cloud <- terra::rast(cloud_path)
   cloud <- terra::subst(cloud, NA, 1)
-  # terra::plot(cloud, range = c(0,1))
   
   cloud_dil <- spatialist::erodil_raster(raster = cloud, 
                                          width = c(3,3), 
@@ -663,23 +670,10 @@ cloud_mask <- function(cloud_path,
                                          erosion_first = T, 
                                          nt = 1)
   
-  # terra::plot(cloud_dil)
-  
-  # full <- terra::rast(full_path)
-  
-  # terra::add(full) <- cloud_dil
-  
-  # terra::writeRaster(x = full, 
-  #                    filename = base::gsub("*.tif$","_CLD.tif",full_path),
-  #                    # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
-  #                    overwrite = T
-  #                    )
-  
   terra::writeRaster(x = cloud_dil, 
                      filename = base::gsub("*FULL.tif$","cloudmask.tif",full_path),
-                     # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
-                     overwrite = T
-  )
+                     overwrite = T,
+                     wopt = wopt)
   
   file.remove(list.files(path = dirname(full_path),
                          pattern = "*.xml$",
@@ -1277,21 +1271,14 @@ coregistration_to_s2_FF <- function(s2_path,
                                  PRS_band_for_coreg,
                                  prisma_res,
                                  shift_x = 0, 
-                                 shift_y = 0
+                                 shift_y = 0,
+                                 wopt
 ){
   #get all epsg and read input prisma raster image
   s2_read <- terra::rast(s2_path)
   s2_epsg <- paste0("epsg:",terra::crs(s2_read, describe = T)$code)
   prisma_read <- terra::rast(input_file_path)
   prisma_epsg <- paste0("epsg:",terra::crs(prisma_read, describe = T)$code)
-  
-  # define creation options for output raster file
-  wopt <- base::list(filetype="GTiff", progress=FALSE, memfrac=0, gdal=c("COMPRESS=DEFLATE", "PREDICTOR=2", "ZLEVEL=6", "INTERLEAVE=PIXEL", "BIGTIFF=YES", "TILED=YES", "BLOCKXSIZE=128", "BLOCKYSIZE=128", "COPY_SRC_OVERVIEWS=NO", "NUM_THREADS=ALL_CPUS"),
-                     #FF
-                     # evaluate the need to introducing already a scale factor and offset for the bands (just uncomment the following). 
-                     # NB: può essere necessario suppressWarnings() per le funzioni che scrivono i file, per evitare warnings legati al range di valori che va al difuori del datatype (outliers)
-                     # datatype="INT2S", offset=0, scale=0.0001, NAflag=-32768,
-                     overwrite = TRUE)
   
   # reproject PRISMA image if needed
   if(target_epsg != prisma_epsg){
@@ -1302,7 +1289,6 @@ coregistration_to_s2_FF <- function(s2_path,
                                        method = "near",
                                        threads = T,
                                        filename = coreg_proj_path,
-                                       # wopt = wopt, ES con queste wopt ci vuole una vita a fare la riproiezione. Non essendo il prodotto finale direi che va bene non comprimerlo
                                        overwrite = T)
   }else{
     #reprojection is not needed
@@ -1332,7 +1318,6 @@ coregistration_to_s2_FF <- function(s2_path,
                                        method = "near",
                                        threads = T,
                                        filename = s2_proj_path,
-                                       # wopt = wopt, ES con queste wopt ci vuole una vita a fare la riproiezione. Non essendo il prodotto finale direi che va bene non comprimerlo
                                        overwrite = T)
   }else{
     s2_proj_path <- paste0(dirname(coreg_proj_path),"/",tools::file_path_sans_ext(basename(s2_path)),".tif")
@@ -1355,8 +1340,7 @@ coregistration_to_s2_FF <- function(s2_path,
     single_band_image_to_coregister <- gsub("*.vrt$","_singleBand.tif",single_band_image_to_coregister)
     raster_read <- terra::rast(multiband_image_to_coregister)[[PRS_band_for_coreg]]
     raster_read <- do.call(terra::writeRaster, c(list(x = raster_read, 
-                                                      filename = single_band_image_to_coregister),
-                                                 wopt))
+                                                      filename = single_band_image_to_coregister)))
   }))
   
   single_band_reference_image <- s2_proj_path
@@ -1541,7 +1525,6 @@ coregistration_to_s2_FF <- function(s2_path,
     # 
     terra::writeRaster(x = output_focal_again,
                        filename = output_file_path,
-                       # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
                        overwrite = T
     )
     
@@ -1555,6 +1538,10 @@ coregistration_to_s2_FF <- function(s2_path,
     
     #raster::xyFromCell(dem_projected, raster::cellFromRowCol(dem_projected, 800, 800))
     #file.remove(paste0(base::dirname(output_file_path),"/raster_not_focal.tif"))
+    
+    #convert DEM from geoid to ellipsoidal
+    #gdalwarp -s_srs "+proj=longlat +datum=WGS84 +no_defs +geoidgrids=/space/put_PRISMA_he5_and_S2_tif_here/DEM/egm96_15.gtx" -t_srs "+proj=longlat +datum=WGS84 +no_def" /space/put_PRISMA_he5_and_S2_tif_here/DEM/Senales_2024_02.tif /space/put_PRISMA_he5_and_S2_tif_here/DEM/Senales_2024_02_ellipsoid.tif
+    
   }else{
     # create VRT with GCP
     GDAL_VRT_run_command <- base::paste("gdal_translate -q -of VRT", gcp_args, multiband_image_to_coregister, base::normalizePath(path=base::paste(output_directory, "/", "multiband_file_with_GCP.vrt", sep=""), winslash="/", mustWork=FALSE), sep=" ")
@@ -1569,79 +1556,39 @@ coregistration_to_s2_FF <- function(s2_path,
     
     res <- dockernet_call(dockername = "arosics", 
                           command = GDAL_WARP_run_command)
+    
+    compress_file(file_path = output_file_path,
+                  wopt = wopt)
   }
-  
   
   invisible(gc())
   
-  #convert DEM from geoid to ellipsoidal
-  #gdalwarp -s_srs "+proj=longlat +datum=WGS84 +no_defs +geoidgrids=/space/put_PRISMA_he5_and_S2_tif_here/DEM/egm96_15.gtx" -t_srs "+proj=longlat +datum=WGS84 +no_def" /space/put_PRISMA_he5_and_S2_tif_here/DEM/Senales_2024_02.tif /space/put_PRISMA_he5_and_S2_tif_here/DEM/Senales_2024_02_ellipsoid.tif
-  lapply(list(coreg_proj_path, coreg_proj_shift_path, s2_proj_path, single_band_image_to_coregister, base::normalizePath(path=base::paste(output_directory, "/", "multiband_file_with_GCP.vrt", sep=""), winslash="/", mustWork=FALSE)),
+  #remove intermediate steps in coregistration procedure
+  lapply(list(coreg_proj_path, coreg_proj_shift_path, single_band_image_to_coregister, base::normalizePath(path=base::paste(output_directory, "/", "multiband_file_with_GCP.vrt", sep=""), winslash="/", mustWork=FALSE)),
          function(x){
            suppressWarnings(tryCatch(file.remove(x)))
          })
 }
 
 #_____________________________________________________________________
-#regrid ----
-#_____________________________________________________________________
-regrid_function <- function(master_image_path, 
-                            input_file_path,
-                            output_file_path,
-                            resample_type){
-  
-  master <- terra::rast(master_image_path)
-  slave <- terra::rast(input_file_path)
-  
-  if(terra::crs(master, describe = T)$code != terra::crs(slave, describe = T)$code){
-    reproject <- terra::project(slave, y = paste0("EPSG:",terra::crs(master, describe = T)$code))
-    slave <- reproject
-  }
-  
-  terra::extend(x = master,
-                y = slave,
-                fill = 0,
-                filename = base::paste0(base::dirname(output_file_path),"/PRISMA_extend.tif"),
-                overwrite = T)
-  
-  terra::resample(x = slave,
-                  y = terra::rast(base::paste0(base::dirname(output_file_path),"/PRISMA_extend.tif")),
-                  method = resample_type,
-                  threads = T,
-                  by_util = T,
-                  filename = output_file_path,
-                  # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
-                  overwrite = T)
-  
-  file.remove(base::paste0(base::dirname(output_file_path),"/PRISMA_extend.tif"))
-  
-}
-
-#_____________________________________________________________________
 #crop ----
 #_____________________________________________________________________
-crop_function <- function(master_image_path, 
-                          input_file_path, 
-                          output_file_path){
+crop_function <- function(aoi_path,
+                          input_file_path,
+                          output_file_path,
+                          wopt){
+  raster_read = terra::rast(input_file_path)
+  current_epsg = paste0("EPSG:",terra::crs(raster_read, describe = T)$code)
+  vect_read = terra::project(terra::vect(aoi_path),current_epsg)
+  raster_crop <- terra::crop(raster_read, vect_read) #this crop the maximum extent of raster to the maximum extent of vect so 
+  #the raster_crop will be in the rectangle around the vect
+  raster_mask <- terra::mask(raster_crop, vect_read) #this will put to NA all the pixels that in the rectangle around vect have no value in vect
+  #thus keeping only the vect footprint
   
-  master <- terra::rast(master_image_path)
-  slave <- terra::rast(input_file_path)
-  
-  if(terra::crs(master, describe = T)$code != terra::crs(slave, describe = T)$code){
-    reproject <- terra::project(slave, y = paste0("EPSG:",terra::crs(master, describe = T)$code))
-    slave <- reproject
-  }
-  
-  slave_resample <- terra::resample(slave, master, method = "near") #this is needed when not using regrid before
-  slave_crop <- terra::crop(slave_resample, master) #this crop the maximum extent of slave to the maximum extent of master so 
-  #the slave_crop will be in the rectangle around the master
-  slave_mask <- terra::mask(slave_crop, master[[1]]) #this will put to NA all the pixels that in the rectangle around master have no value in master
-  #thus keeping only the master footprint
-  
-  terra::writeRaster(x = slave_mask,
+  terra::writeRaster(x = raster_mask,
                      filename = output_file_path,
-                     # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
-                     overwrite = T)
+                     overwrite = T,
+                     wopt = wopt)
 }
 
 #_____________________________________________________________________
@@ -1653,7 +1600,8 @@ smooth_spectra <- function(input_file_path,
                            PRISMA_wvl_info,
                            output_file_path,
                            full_230_bands,
-                           n_threads = 1
+                           n_threads = 1,
+                           wopt
 ){
   #prev version: input_wvl <- PRISMA_config$center
   input_wvl <- PRISMA_wvl_info$wl
@@ -1717,8 +1665,8 @@ smooth_spectra <- function(input_file_path,
   
   terra::writeRaster(x = smoothed_file,
                      filename = output_file_path,
-                     # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
-                     overwrite = T)
+                     overwrite = T,
+                     wopt = wopt)
 }
 
 spline_fun <- function(pixel, band_center_input, bad_bands_pos, band_center_output, df = 40) {
@@ -1744,7 +1692,8 @@ add_PRISMA_metadata <- function(output_file_path,
                                 PRISMA_config, #here I get the wavelength of the smoothed
                                 PRISMA_angle_info, #here I get the time
                                 PRISMA_wvl_info, #here I get the wavelength of the not smoothed
-                                full_230_bands
+                                full_230_bands,
+                                wopt
                                 ){
   
   processing <- tools::file_path_sans_ext(strsplit(basename(output_file_path),"_")[[1]][[length(strsplit(basename(output_file_path),"_")[[1]])]])
@@ -1782,7 +1731,6 @@ add_PRISMA_metadata <- function(output_file_path,
   output_file_path_envi <- gsub("\\.tif$",".envi",output_file_path)
   terra::writeRaster(x = input_file,
                      filename = output_file_path_envi,
-                     # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
                      overwrite = T)
   
   #write band names, wavelengths and fwhms
@@ -2063,4 +2011,38 @@ clean_folder_structure <- function(path){
     print("Something went wrong")
     return(FALSE)
   }
+}
+
+#compress_file ----
+compress_file <- function(file_path,
+                          wopt){
+  raster_read = terra::rast(file_path)
+  
+  temp = terra::writeRaster(x = raster_read,
+                            filename = gsub("*.tif$", "_temp.tif", file_path),
+                            wopt = wopt,
+                            overwrite = T)
+  
+  file.remove(file_path)
+  
+  file.rename(from = gsub("*.tif$", "_temp.tif", file_path),
+              to = file_path)
+}
+
+#get_extent_MGRS ----
+get_extent_MGRS <- function(input_file_path,
+                       target_epsg,
+                       buffer_size=0){
+  full_layer = terra::rast(input_file_path)
+  extent_wgs = terra::ext(full_layer)
+  extent_utm = terra::project(extent_wgs,terra::crs(full_layer),target_epsg)
+  vect_utm = terra::vect(extent_utm)
+  if(buffer_size > 0){
+    vect_utm_buff = terra::buffer(vect_utm,buffer_size)
+  }else{
+    vect_utm_buff = vect_utm
+  }
+  extent_vect_utm_buff = terra::ext(vect_utm_buff)
+  extent_MGRS <- terra::ext(c(floor(as.double(extent_vect_utm_buff[1])/prisma_res)*prisma_res, ceiling(as.double(extent_vect_utm_buff[2])/prisma_res)*prisma_res, floor(as.double(extent_vect_utm_buff[3])/prisma_res)*prisma_res, ceiling(as.double(extent_vect_utm_buff[4])/prisma_res)*prisma_res))
+  return(extent_MGRS)
 }

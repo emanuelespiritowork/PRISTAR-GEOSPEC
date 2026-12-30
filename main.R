@@ -29,7 +29,7 @@ pristar_config <- tidytable::fread("/config_folder/pristar_config.csv")
 full_230_bands <- pristar_config$INTERPOLATE_BAD_BANDS
 bands_for_coreg <- pristar_config$BAND_FOR_COREGISTRATION
 prisma_res <- pristar_config$RESOLUTION
-shift <- pristar_config$RIGID_SHIFT
+save_steps <- pristar_config$SAVE_STEPS
 shift_x <- pristar_config$SHIFT_X
 shift_y <- pristar_config$SHIFT_Y
 n_threads <- as.integer(Sys.getenv("N_CPUS"))
@@ -60,8 +60,6 @@ coreg_band_db <- data.frame(user_band_name = c("N","R","G","B"),
   tidytable::as_tidytable() |>
   tidytable::filter(user_band_name == bands_for_coreg)
 
-PRS_band_for_coreg <- coreg_band_db$prs_band
-
 #define writing options for raster images
 wopt <- base::list(filetype="GTiff", progress=FALSE, memfrac=0, gdal=c("COMPRESS=DEFLATE", "PREDICTOR=2", "ZLEVEL=6", "INTERLEAVE=PIXEL", "BIGTIFF=YES", "TILED=YES", "BLOCKXSIZE=128", "BLOCKYSIZE=128", "COPY_SRC_OVERVIEWS=NO", "NUM_THREADS=ALL_CPUS"),
                    #FF
@@ -75,15 +73,27 @@ root_folders <- list.dirs(path = OUTPUTFOLDER,
                           recursive = F)
 
 PRISTAR_processing <- function(root_folder,
+                               #global options
                                procedure_order,
                                n_threads,
+                               pristar_version,
+                               save_steps,
+                               #coregistration options
                                shift_y,
                                shift_x,
-                               shift,
+                               prisma_res,
+                               target_epsg,
                                coreg_band_db,
+                               #isofit options
+                               aod_fixed,
+                               #coregistration and isofit options
+                               dtm_path,
+                               #smoothing options
                                full_230_bands,
-                               dem_path,
-                               vect_path){
+                               #cropping options
+                               aoi_path,
+                               #writing options
+                               wopt){
   out_folder <-  paste(root_folder, "PRISTAR_processing", sep = "/")
   dir.create(out_folder,
              recursive = F,
@@ -127,7 +137,8 @@ PRISTAR_processing <- function(root_folder,
         prismaread_function(product_type = product_type, 
                             he5_path = he5_path, 
                             unchained_out_folder = unchained_out_folder, 
-                            root_folder = root_folder)
+                            root_folder = root_folder,
+                            wopt = wopt)
       }
     }
     
@@ -149,7 +160,8 @@ PRISTAR_processing <- function(root_folder,
         stop(paste0("Lacking either _FULL.tif or _CLD.tif in the folder ",unchained_out_folder))
       }else{
         cloud_mask(cloud_path = cloud_path, 
-                   full_path = full_path)
+                   full_path = full_path,
+                   wopt = wopt)
       }
       
       cloud_present_in_stack <- T
@@ -208,16 +220,15 @@ PRISTAR_processing <- function(root_folder,
       ##1.3.2.1 "coreg" operation ----
       if(current_operation == "coreg"){
         #define extent
-        extent_wgs = terra::ext(full_layer)
-        extent_utm = terra::project(extent_wgs,terra::crs(full_layer),target_epsg)
-        vect_utm = terra::vect(extent_utm)
-        vect_utm_buff = terra::buffer(vect_utm,1000)
-        extent_vect_utm_buff = terra::ext(vect_utm_buff)
-        extent_MGRS <- terra::ext(c(floor(as.double(extent_vect_utm_uff[1])/prisma_res)*prisma_res, ceiling(as.double(extent_vect_utm_buff[2])/prisma_res)*prisma_res, floor(as.double(extent_vect_utm_buff[3])/prisma_res)*prisma_res, ceiling(as.double(extent_vect_utm_buff[4])/prisma_res)*prisma_res))
+        extent_MGRS <- get_extent_MGRS(input_file_path = input_file_path,
+                                       target_epsg = target_epsg,
+                                       buffer_size = 1000)
         target_ext <- paste(as.double(extent_MGRS[1]), as.double(extent_MGRS[3]), as.double(extent_MGRS[2]), as.double(extent_MGRS[4]), sep=" ")
         
         if(!is.null(input_cloud_path) & !is.null(output_cloud_path)){
           #procedure with cloud in stack
+          
+          #create stack
           cloud_layer <- terra::rast(input_cloud_path)
           full_layer <- terra::rast(input_file_path)
           input_stack_path <- gsub("*.tif$","_stack.tif",input_file_path)
@@ -226,15 +237,17 @@ PRISTAR_processing <- function(root_folder,
                              filename = input_stack_path,
                              overwrite = T)
           
+          #apply coregistration to the stack
           coregistration_to_s2_FF(s2_path = s2_path,
                                   input_file_path = input_stack_path,
                                   output_file_path = output_stack_path,
                                   target_epsg = target_epsg, 
                                   target_ext = target_ext, 
-                                  PRS_band_for_coreg = PRS_band_for_coreg,
+                                  PRS_band_for_coreg = coreg_band_db$prs_band,
                                   prisma_res = prisma_res,
                                   shift_x = shift_x, 
-                                  shift_y = shift_y
+                                  shift_y = shift_y,
+                                  wopt = wopt
           )
           
           #split reflectance and cloud mask
@@ -251,41 +264,52 @@ PRISTAR_processing <- function(root_folder,
                              overwrite = T)
           file.remove(input_stack_path)
           file.remove(output_stack_path)
-          file.remove(list.files(path = dirname(output_file_path),
-                                 pattern = "*.xml$",
-                                 full.names = T))
         }else{
           #procedure without cloud in stack
+          
+          #apply coregistration to the reflectance image
           coregistration_to_s2_FF(s2_path = s2_path,
                                   input_file_path = input_file_path,
                                   output_file_path = output_file_path,
                                   target_epsg = target_epsg, 
                                   target_ext = target_ext, 
-                                  PRS_band_for_coreg = PRS_band_for_coreg,
+                                  PRS_band_for_coreg = coreg_band_db$prs_band,
                                   prisma_res = prisma_res,
                                   shift_x = shift_x, 
-                                  shift_y = shift_y
+                                  shift_y = shift_y,
+                                  wopt = wopt
           )
         }
         
+        #remove temp files
+        suppressWarnings(rm(list=c("cloud_layer","full_layer","read_full_plus_cloud")))
+        invisible(gc())
+        tryCatch(terra::tmpFiles(current = FALSE, orphan = TRUE, remove = TRUE), error = function(e){return(NULL)})
+        
+        file.remove(list.files(path = dirname(output_file_path),
+                               pattern = "*.xml$",
+                               full.names = T))
+        
       }
       
-      ##1.3.2.3 "crop" operation ----
+      ##1.3.2.2 "crop" operation ----
       if(current_operation == "crop"){
         print("CROP")
         
         if(!is.null(input_cloud_path) & !is.null(output_cloud_path)){
-          crop_function(master_image_path = master_image_path,
+          crop_function(aoi_path = aoi_path,
                         input_file_path = input_cloud_path, 
-                        output_file_path = output_cloud_path)
+                        output_file_path = output_cloud_path,
+                        wopt = wopt)
         }
         
-        crop_function(master_image_path = master_image_path,
+        crop_function(aoi_path = aoi_path,
                       input_file_path = input_file_path, 
-                      output_file_path = output_file_path)
+                      output_file_path = output_file_path,
+                      wopt = wopt)
       }
       
-      ##1.3.2.4 "smooth" operation ----
+      ##1.3.2.3 "smooth" operation ----
       if(current_operation == "smooth"){
         print("SMOOTH")
 
@@ -300,10 +324,11 @@ PRISTAR_processing <- function(root_folder,
                        PRISMA_wvl_info = PRISMA_wvl_info,
                        full_230_bands = full_230_bands,
                        n_threads = n_threads,
+                       wopt = wopt,
                        output_file_path = output_file_path)
       }
       
-      ##1.3.2.6 "isofit" operation ----
+      ##1.3.2.4 "isofit" operation ----
       if(current_operation == "isofit"){
         print("ISOFIT ATMOSPHERIC CORRECTION")
         
@@ -327,30 +352,39 @@ PRISTAR_processing <- function(root_folder,
                root_folder = root_folder,
                PRISMA_angle_info = PRISMA_angle_info,
                n_threads = n_threads,
-               aod_fixed = aod_fixed)
+               aod_fixed = aod_fixed,
+               wopt = wopt,
+               dtm_path = dtm_path)
         
       }
       
-      # if(index_of_chained_operations == 1 | current_operation == "smooth"){
+      ##1.3.2.5 "add_metadata" operation ----
       if(current_operation != "isofit"){
         print("ADD PRISMA METADATA")
         add_PRISMA_metadata(output_file_path = output_file_path,
                             PRISMA_wvl_info = PRISMA_wvl_info,
                             PRISMA_angle_info = PRISMA_angle_info,
                             PRISMA_config = PRISMA_config,
-                            full_230_bands = full_230_bands)
+                            full_230_bands = full_230_bands,
+                            wopt = wopt)
       }
       
     }
     invisible(gc())
   }
   
-  
-  
-  
+  #if user asked not to save intermediate steps
+  if(!save_steps){
+    list_of_steps = list.dirs(out_folder, recursive = F)
+    last_step = list_of_steps[grepl(pattern = current_operation, x = basename(list_of_steps))]
+    first_step = list_of_steps[grepl(pattern = "0_read", x = basename(list_of_steps))]
+    remove_list = list_of_steps[!list_of_steps %in% c(last_step,first_step)]
+    lapply(remove_list, function(x){
+      unlink(x, recursive = TRUE) 
+    })
+  }
   
   invisible(gc())
-  
   
 }
 
@@ -363,5 +397,6 @@ lapply(root_folders, PRISTAR_processing,
        coreg_band_db = coreg_band_db,
        full_230_bands = full_230_bands,
        dem_path = DTM,
-       vect_path = AOI)
+       vect_path = AOI,
+       save_steps = save_steps)
 
