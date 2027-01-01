@@ -145,8 +145,9 @@ check_folder_chain <- function(name_of_current_output_folder,
 }
 
 #_____________________________________________________________________
-#prismaread ----
+#READING ----
 #_____________________________________________________________________
+#prismaread_function ----
 prismaread_function <- function(product_type, 
                                 he5_path, 
                                 unchained_out_folder,
@@ -195,6 +196,7 @@ prismaread_function <- function(product_type,
   
 }
 
+#atcor_parameters ----
 atcor_parameters <- function(angle_file_path,
                              root_folder,
                              product_type
@@ -289,14 +291,16 @@ atcor_parameters <- function(angle_file_path,
 }
 
 #_____________________________________________________________________
-#isofit atmospheric correction ----
+#ATMOSPHERIC CORRECTION ----
 #_____________________________________________________________________
+#isofit_atcor ----
 isofit_atcor <- function(output_file_path,
                          input_file_path, 
                          PRISMA_wvl_info, 
                          root_folder,
                          n_threads,
                          wopt,
+                         pristar_version,
                          dtm_path,
                          PRISMA_angle_info,
                          aod_fixed){
@@ -315,30 +319,18 @@ isofit_atcor <- function(output_file_path,
                      # gdal = "ENVI",
                      filetype = "ENVI",
                      NAflag = -9999)
+  rdn_hdr_file_path <- paste0(rdn_file_path,".hdr")
+    
   #fill the hdr with metadata
   band_names <- PRISMA_wvl_info$band
   band_wl <- PRISMA_wvl_info$wl
   band_fwhm <- PRISMA_wvl_info$fwhm
   
-  
-  
-  rdn_hdr_file_path <- paste0(rdn_file_path,".hdr")
-  
-  cat(paste0("band names = {",paste0("B",band_names, collapse = ", "), "}"),
-      file = rdn_hdr_file_path,
-      append = T)
-  
-  cat("\n", paste0("wavelength = {",paste0(band_wl, collapse = ", "), "}"),
-      file = rdn_hdr_file_path,
-      append = T)
-  
-  cat("\n", paste0("wavelength units = Nanometers"),
-      file = rdn_hdr_file_path,
-      append = T)
-  
-  cat("\n", paste0("fwhm = {",paste0(band_fwhm, collapse = ", "), "}"),
-      file = rdn_hdr_file_path,
-      append = T)
+  fill_ENVI_header(envi_header_path = rdn_hdr_file_path,
+                   band_names = band_names,
+                   band_wl = band_wl,
+                   band_fwhm = band_fwhm,
+                   pristar_version = pristar_version)
   
   #remove the xml file
   file.remove(list.files(base::dirname(output_file_path),
@@ -630,6 +622,10 @@ isofit_atcor <- function(output_file_path,
       file = gsub("*.tif$",".hdr",output_file_path),
       append = T)
   
+  cat(c(paste0("pristar_ver = {",pristar_version, "}"), "\n"),
+      file = gsub("*.tif$",".hdr",output_file_path),
+      append = T)
+  
   envi_file_read <- terra::rast(gsub("*.tif$","",output_file_path))
   
   envi_file_mask <- terra::mask(x = envi_file_read, 
@@ -647,14 +643,16 @@ isofit_atcor <- function(output_file_path,
                          full.names = T))
 }
 
+#run_ISOFIT ----
 run_ISOFIT <- function(rdn, loc, obs, out_dir) {
   cmd <- 
   system(cmd)  # blocks until done
 }
 
 #_____________________________________________________________________
-#cloud mask ----
+#CLOUD ----
 #_____________________________________________________________________
+#cloud mask ----
 cloud_mask <- function(cloud_path, 
                        full_path,
                        wopt
@@ -681,8 +679,9 @@ cloud_mask <- function(cloud_path,
 }
 
 #_____________________________________________________________________
-#coreg ----
+#COREGISTRATION ----
 #_____________________________________________________________________
+#predicted ----
 predicted <- function(linear_model,
                       x,
                       y,
@@ -698,381 +697,6 @@ predicted <- function(linear_model,
                         num_coefficients[17] * x^2 + num_coefficients[18]*y^2 + num_coefficients[19]*z^2)
   return(numerator/denominator)
 }
-
-# coregistration_to_s2 <- function(s2_path,
-#                                  input_file_path,
-#                                  output_file_path,
-#                                  dem,
-#                                  dem_path,
-#                                  product_type,
-#                                  PRS_band_for_coreg,
-#                                  shift = F, 
-#                                  shift_x = 0, 
-#                                  shift_y = 0
-#                                  ){
-#   #create single layer image to coregister and change crs to EPSG:32632
-#   coreg_proj_path <- gsub("*.tif$","_proj.tif",input_file_path)
-#   coreg_proj_path_52 <- base::gsub("proj","proj_52",coreg_proj_path)
-#   
-#   target_epsg <- paste0("epsg:",terra::crs(terra::rast(s2_path),T,T,T)[3]$code)
-#   
-#   #project_dem if needed
-#   if(dem){
-#     dem_file <- terra::rast(dem_path)
-#     if(paste0("epsg:",terra::crs(dem_file, describe = T)$code) != target_epsg){
-#       reproject <- terra::project(dem_file, y = target_epsg)
-#       file.remove(dem_path)
-#       dem_path <- gsub(".tif","_reprojected.tif",dem_path)
-#       terra::writeRaster(x = reproject,
-#                          filename = dem_path,
-#                          # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
-#                          overwrite=T
-#       )
-#     }
-#   }
-#   
-#   
-#   prisma_projected <- terra::project(x = terra::rast(input_file_path),
-#                                      y = target_epsg,
-#                                      method = "near",
-#                                      threads = T)
-#   
-#   prisma_projected_52 <- terra::subset(x = prisma_projected, 
-#                                        subset = as.numeric(PRS_band_for_coreg))
-#   
-#   if(shift){
-#     print("shift for all bands")
-#     shifted <- terra::shift(x = prisma_projected,
-#                              dx = shift_x,
-#                              dy = shift_y)
-#     
-#     terra::writeRaster(x = shifted, 
-#                        # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
-#                        filename = gsub("*.tif$","_traslated.tif",coreg_proj_path),
-#                        overwrite = T
-#                        )
-#     
-#     coreg_proj_path <- gsub("*.tif$","_traslated.tif",coreg_proj_path)
-#     
-#     print("shift for 52 band")
-#     shifted <- terra::shift(x = prisma_projected_52,
-#                              dx = shift_x,
-#                              dy = shift_y)
-#     
-#     terra::writeRaster(x = shifted, 
-#                        # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
-#                        filename = gsub("*.tif$","_traslated.tif",coreg_proj_path_52),
-#                        overwrite = T
-#                        )
-#     
-#     coreg_proj_path_52 <- gsub("*.tif$","_traslated.tif",coreg_proj_path_52)
-#     
-#     
-#   }else{
-#     terra::writeRaster(x = prisma_projected, 
-#                        filename = coreg_proj_path,
-#                        # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
-#                        overwrite = T
-#                        )
-#     
-#     terra::writeRaster(x = prisma_projected_52, 
-#                        filename = coreg_proj_path_52,
-#                        # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
-#                        overwrite = T)
-#   }
-#   
-#   # set arguments
-#   single_band_reference_image <- s2_path
-#   single_band_image_to_coregister <- coreg_proj_path_52
-#   multiband_image_to_coregister <- coreg_proj_path
-#   if(product_type == "L0"){
-#     arosics_local_path <- base::paste0("python"," ","/config_folder/arosics_local_L0.py")
-#   }else{
-#     arosics_local_path <- base::paste0("python"," ","/config_folder/arosics_local.py")
-#   }
-#   
-#   output_directory <- base::dirname(output_file_path)
-# 
-#   # setup AROSICS run command
-#   #IMPROVE: potrei usare AROSICS da riga di comando?
-#   arosics_run_command <- base::paste(arosics_local_path, "-v -r", single_band_reference_image, "-t", single_band_image_to_coregister, "-l", base::normalizePath(path=base::paste(output_directory, "/", "AROSICS_coregistration_info.json", sep=""), winslash="/", mustWork=FALSE), "-m", base::normalizePath(path=base::paste(output_directory, "/", "GCP.txt", sep=""), winslash="/", mustWork=FALSE), "-g", base::normalizePath(path=base::paste(output_directory, "/", "points.gpkg", sep=""), winslash="/", mustWork=FALSE), sep=" ")
-#   # run AROSICS to get GCPs
-#   
-#   res <- dockernet_call(dockername = "arosics", 
-#                         command = arosics_run_command)
-#   
-#   invisible(gc())
-#   
-#   # base::system(arosics_run_command)
-#   
-#   # import GCPs
-#   #gcp_lines <- base::readLines(con=base::normalizePath(path=base::paste(output_directory, "/", "GCP.txt", sep=""), winslash="/", mustWork=FALSE))
-#   # generate GCP line to be used in GDAL
-#   
-#   # if(product_type == "L0"){
-#   #   #remove gcp outside the boundary of the image
-#   #   # gcp_all <- terra::extract(x = terra::rast(coreg_proj_path_52),
-#   #   #                y = terra::vect(base::normalizePath(path=base::paste(output_directory, "/", "points.gpkg", sep=""), winslash="/", mustWork=FALSE)),
-#   #   #                ID = F,
-#   #   #                bind = T) 
-#   #   #not correct because we need to use satellite coordinates
-#   #   vect <- terra::vect(base::normalizePath(path=base::paste(output_directory, "/", "points.gpkg", sep=""), winslash="/", mustWork=FALSE))
-#   #   proj_df <- as.data.frame(terra::rast(coreg_proj_path_52), xy = F, cells = T)  
-#   #   library(tidytable)
-#   #   rowcol <- tidyterra::as_coordinates(terra::rast(coreg_proj_path_52), as.raster = FALSE) |>
-#   #     rename(cell = cellindex, row = rowindex, col = colindex) |>
-#   #   #qui bisogna invertire le righe per fare in modo che dall'angolo in alto a sinistra 
-#   #   #si passi all'angolo in basso a sinistra
-#   #     group_by(col) |>
-#   #     mutate(row_number = row_number()) |>
-#   #     mutate(max_row_number = max(row_number)) |>
-#   #     ungroup() |>
-#   #     mutate(new_row = max_row_number - row) |>
-#   #     select(-max_row_number,-row_number,-row) |>
-#   #     rename(row = new_row) 
-#   #     #group_by(row) |> #questo se devo invertire anche le x
-#   #     #mutate(col_number = row_number()) |>
-#   #     #mutate(max_col_number = max(col_number)) |>
-#   #     #ungroup() |>
-#   #     #mutate(new_col = max_col_number - col) |>
-#   #     #select(-max_col_number,-col_number,-col) |>
-#   #     #rename(col = new_col)
-#   #   
-#   #   proj_df_rowcol <- proj_df |> left_join(rowcol)
-#   #   
-#   #   library(tidytable)
-#   #   col_name <- names(proj_df |> select(-cell))
-#   #   gcp_spec <- proj_df_rowcol |> rename(value = any_of(col_name)) |>
-#   #     filter(value > 0) |>
-#   #     na.omit() |>
-#   #     select(row,col) |>
-#   #     rename(X_IM = col, Y_IM = row)
-#   #   
-#   #   #  filter(value > 0) 
-#   #   # na.omit()
-#   #   # select(any_of(x,y))
-#   #   # left_join(vect)
-#   #   # select(X_IM,Y_IM) => così tiro fuori gcp_spec
-#   #   
-#   #   # vect_names <- names(terra::vect(base::normalizePath(path=base::paste(output_directory, "/", "points.gpkg", sep=""), winslash="/", mustWork=FALSE)))
-#   #   # col_name <- names(gcp_all)[!(names(gcp_all) %in% vect_names)]
-#   #   # gcp_spec <- gcp_all |>
-#   #   #   sf::st_as_sf() |>
-#   #   #   tidytable::select(any_of(c("X_IM","Y_IM",col_name))) |>
-#   #   #   rename(value = any_of(col_name)) |>
-#   #   #   filter(value > 0) |>
-#   #   #   na.omit() |>
-#   #   #   select(-value)
-#   #   
-#   #   gcp_read <- read.csv(base::normalizePath(path=base::paste(output_directory, "/", "GCP.txt", sep=""), winslash="/", mustWork=FALSE), 
-#   #                        sep = " ", 
-#   #                        header = F) |>
-#   #     rename(X_IM = V1, Y_IM = V2, X_PROJ = V3, Y_PROJ = V4) |>
-#   #     left_join(gcp_spec,.) |>
-#   #     na.omit()
-#   #   
-#   #   gcp_to_print <- terra::vect(x = gcp_read |> as.data.frame(),
-#   #               geom = c("X_PROJ","Y_PROJ"),
-#   #               crs = "epsg:32632")
-#   #   
-#   #   terra::writeVector(gcp_to_print, 
-#   #                      base::normalizePath(path=base::paste(output_directory, "/", "points_sel.gpkg", sep=""), winslash="/", mustWork=FALSE),
-#   #                      overwrite = T)
-#   #   
-#   #   write.table(gcp_read, base::normalizePath(path=base::paste(output_directory, "/", "GCP.txt", sep=""), winslash="/", mustWork=FALSE),
-#   #               quote = F,
-#   #               row.names = F,
-#   #               col.names = F,
-#   #               sep = " ",
-#   #               append = F)
-#   # }
-#   
-#   gcp_lines <- base::readLines(con=base::normalizePath(path=base::paste(output_directory, "/", "GCP.txt", sep=""), winslash="/", mustWork=FALSE))
-#   
-#   #add z coordinates to the GCP if there is a DEM
-#   if(dem){
-#     dem_projected <- terra::rast(dem_path)
-#     # library(tidytable)
-#     gcp_x_y <- read.table(text = as.character(gcp_lines), header = FALSE) |>
-#       dplyr::rename(easting = V3, northing = V4) |>
-#       dplyr::rename(X_map = V1, Y_map = V2) |>
-#       tidytable::mutate(ID = row_number()) |>
-#       data.table::as.data.table() |>
-#       terra::vect(geom = c("easting", "northing"), crs = target_epsg, keepgeom = T)
-#     
-#     get_altitudes <- terra::extract(x = dem_projected, y = gcp_x_y, ID = T)
-#     names(get_altitudes) <- c("ID","z")
-#     gcp <- get_altitudes |> tidytable::left_join(gcp_x_y |> data.table::as.data.table(), by = "ID") |>
-#       tidytable::select(-ID) |>
-#       tidytable::select(X_map, Y_map, easting, northing, z) |>
-#       data.table::as.data.table()
-#     write.table(gcp,base::paste(output_directory, "/", "GCP.txt", sep=""), append = F, row.names = F, col.names = F)
-#     list_gcp <- lapply( 1:nrow(gcp), function(n) {paste(as.character(gcp[n,]), collapse = " ")} )
-#     gcp_args <- base::paste(base::paste("-gcp", list_gcp, sep=" "), collapse=" ")
-#   }else{
-#     gcp_args <- base::paste(base::paste("-gcp", gcp_lines, sep=" "), collapse=" ")
-#   }
-#   
-#   #orthorectification function using second-order RPF with GCPs 
-#   if(dem){
-#     gcp_prova <- gcp |> tidytable::rename(j = X_map, i = Y_map, x = easting, y = northing) |> #HERE I revert (X,Y) to (i,j) since PRISMA is taking in descending orbit #LET USER CHOOSE
-#       tidytable::mutate(x2 = x^2, y2 = y^2, z2 = z^2, xy = x*y, yz = y*z, xz = x*z)
-#     
-#     linear_model_i <- lm(i ~ x + y + z + xy + xz + yz + x2 + y2 + z2 + I(i*x) + I(i*y) + I(i*z) + I(i*xy) + I(i*xz) + I(i*yz) +
-#                            I(i*x2) + I(i*y2) + I(i*z2), data = gcp_prova)
-#     
-#     linear_model_j <- lm(j ~ x + y + z + xy + xz + yz + x2 + y2 + z2 + I(j*x) + I(j*y) + I(j*z) + I(j*xy) + I(j*xz) + I(j*yz) +
-#                            I(j*x2) + I(j*y2) + I(j*z2), data = gcp_prova)
-#     
-#     #####
-#     #####get orthoprojection of PRISMA into S2 grid
-#     #####
-#     s2_raster <- terra::rast(s2_path)
-#     # library(tidytable)
-#     s2_df <- as.data.frame(s2_raster, xy =T)[,c(1,2)] |> tidytable::mutate(flag = row_number() %% 9) |>
-#       tidytable::filter(flag == 0) |> tidytable::select(-flag) |> as.data.frame() 
-#     rm(s2_raster)
-#     invisible(gc())
-#     terra::gdalCache(10000000000000)
-#     terra::terraOptions(memmax = 24, memfrac = 0.9)
-#     s2_grid_df_ext <- terra::extract(dem_projected, s2_df, xy = T) |> tidytable::select(-ID) 
-#     colnames <- colnames(s2_grid_df_ext)[colnames(s2_grid_df_ext) != "x" & colnames(s2_grid_df_ext) != "y"]
-#     s2_grid_df <- s2_grid_df_ext |> tidytable::rename(z = all_of(colnames))
-#     rm(s2_grid_df_ext)
-#     rm(s2_df)
-#     invisible(gc())
-#     s2_grid <- s2_grid_df |> tidytable::mutate(i = predicted(linear_model_i,x,y,z), j = predicted(linear_model_j,x,y,z))
-#     rm(s2_grid_df)
-#     invisible(gc())
-#     
-#     #filter the s2_grid by extent in the PRISMA image back
-#     #then sample the PRISMA image back using nearest neighbor
-#     PRISMA_grid_x_range <- nrow(prisma_projected)
-#     PRISMA_grid_y_range <- ncol(prisma_projected)
-#     s2_grid_filtered <- s2_grid |> 
-#       tidytable::mutate(i = round(i), j = round(j)) |>
-#       tidytable::filter(i > 0 & j > 0 & i < PRISMA_grid_x_range & j < PRISMA_grid_y_range) |>
-#       tidytable::group_by(i,j) |>
-#       tidytable::mutate(z_mean = mean(z), x_mean = mean(x), y_mean = mean(y)) |>
-#       tidytable::ungroup() |>
-#       tidytable::select(-x,-y,-z) |>
-#       tidytable::rename(z = z_mean, x = x_mean, y = y_mean) |>
-#       unique()
-#     rm(s2_grid)
-#     invisible(gc())
-#     
-#     
-#     saveRDS(s2_grid_filtered, paste0(base::dirname(output_file_path),"/s2_grid_filtered.rds"))
-#     #as.numeric(prisma_projected[raster::cellFromRowCol(prisma_projected, c(800,700,600), c(800,700,600))])
-#     #s2_grid_filtered$value <- as.numeric(prisma_projected[raster::cellFromRowCol(prisma_projected, s2_grid_filtered$i, s2_grid_filtered$j)])
-#     #s2_prova <- s2_grid_filtered |> filter(i > 800 & i < 820 & j > 800 & j < 820)
-#     
-#     #nome_colonna <- paste(colnames(s2_grid_sampled |> select(-x,-y)),"_mean", sep = "")
-#     #nome_vecchio_colonna <- colnames(s2_grid_sampled |> select(-x,-y))
-#     
-#     #s2_grid_filtered <- s2_grid_filtered |> filter(i > 600 & i < 900 & j > 600 & j < 900)
-#     ###############
-#     s2_grid_spectra <- prisma_projected[raster::cellFromRowCol(prisma_projected, s2_grid_filtered$i, s2_grid_filtered$j)]
-#     saveRDS(s2_grid_spectra,paste0(base::dirname(output_file_path),"/s2_grid_spectra.rds"))
-#     invisible(gc())
-#     s2_grid_sampled <- cbind(s2_grid_filtered$i,s2_grid_filtered$j,s2_grid_spectra) |>
-#       tidytable::rename(i = any_of(c("s2_grid_filtered$i")), j = any_of(c("s2_grid_filtered$j"))) |>
-#       tidytable::right_join(s2_grid_filtered) |>
-#       tidytable::select(-i,-j,-z)
-#     saveRDS(s2_grid_sampled,paste0(base::dirname(output_file_path),"/s2_grid_sampled.rds"))
-#     rm(s2_grid_spectra)
-#     rm(s2_grid_filtered)
-#     invisible(gc())
-#     #library(tidytable)
-#     s2_grid_sampled <- readRDS(paste0(base::dirname(output_file_path),"/s2_grid_sampled.rds"))
-#     s2_grid_sampled_dt <- s2_grid_sampled |> data.table::as.data.table() 
-#     rm(s2_grid_sampled)
-#     invisible(gc())
-#     
-#     #with all pixels
-#     #empty_raster <- terra::rast(crs = target_epsg, extent = terra::ext(min(s2_grid_sampled_dt$x),max(s2_grid_sampled_dt$x),min(s2_grid_sampled_dt$y),max(s2_grid_sampled_dt$y)),
-#     #                            resolution = c(30,30), nlyrs = 230)
-#     
-#     #with x y distribution
-#     quantile <- 0.01
-#     nlyrs <- terra::nlyr(prisma_projected)
-#     empty_raster <- terra::rast(crs = target_epsg, extent = terra::ext(quantile(s2_grid_sampled_dt$x,quantile),quantile(s2_grid_sampled_dt$x,1-quantile),quantile(s2_grid_sampled_dt$y,quantile),quantile(s2_grid_sampled_dt$y,1-quantile)),
-#                                 resolution = terra::res(prisma_projected), nlyrs = nlyrs)
-#     
-#     #empty_raster <- terra::rast(crs = target_epsg, extent = terra::ext(640000,645000,5170000,5180000),
-#     #                            resolution = c(30,30), nlyrs = 230)
-#     s2_grid_sampled_vect <- terra::vect(s2_grid_sampled_dt, crs = target_epsg, geom = c("x","y"))
-#     
-#     names <- colnames(s2_grid_sampled_dt)[colnames(s2_grid_sampled_dt) != "x" & colnames(s2_grid_sampled_dt) != "y"]#UPDATE: use not column position but names
-#     rm(s2_grid_sampled_dt)
-#     invisible(gc())
-#     output_raster <- terra::rasterize(s2_grid_sampled_vect, empty_raster, field = names)
-#     rm(s2_grid_sampled_vect)
-#     rm(empty_raster)
-#     invisible(gc())
-#     #terra::writeRaster(output_raster, paste0(base::dirname(output_file_path),"/raster_not_focal.tif"), overwrite = T)
-#     
-#     #fill NA with bilinear value
-#     output_focal <- terra::focal(output_raster, w=3, fun=mean, na.policy="only", na.rm=T) #FIX: use focal only if it finds at least two values 
-#     output_focal_again <- terra::focal(output_focal, w=3, fun=mean, na.policy="only", na.rm=T)
-#     rm(output_focal)
-#     invisible(gc())
-#     # output_file <- base::paste0(output_directory,"/",gsub(".tif","_ortho.tif",basename(input_file_path)))
-#     # 
-#     # out_file <- set_wvl_time(output_file_path = output_file,
-#     #                        output_file = output_focal_again,
-#     #                        wvl = all_wvl)
-#     # 
-#     terra::writeRaster(x = output_focal_again,
-#                       filename = output_file_path,
-#                       # wopt = base::list(gdal = c("COMPRESS=LZW", "TILED=YES")),
-#                       overwrite = T
-#                       )
-#     
-#     rm(output_focal_again)
-#     invisible(gc())
-#     
-#     #s2_grid_x_range <- nrow(s2_raster)
-#     #s2_grid_y_range <- ncol(s2_raster)
-#     #s2_grid_number_of_cells <- s2_grid_x_range*s2_grid_y_range
-#     #s2_grid_list_of_cells <- lapply(1:s2_grid_number_of_cells, function(pixel){raster::xyFromCell(s2_raster,pixel)})
-#     
-#       #raster::xyFromCell(dem_projected, raster::cellFromRowCol(dem_projected, 800, 800))
-#     #file.remove(paste0(base::dirname(output_file_path),"/raster_not_focal.tif"))
-#   }else{
-#     # output_file <- base::paste0(output_directory,"/",gsub(".tif","_coreg.tif",basename(input_file_path)))
-#     # create VRT with GCP
-#     GDAL_VRT_run_command <- base::paste("gdal_translate -q -of VRT", gcp_args, multiband_image_to_coregister, base::normalizePath(path=base::paste(output_directory, "/", "multiband_file_with_GCP.vrt", sep=""), winslash="/", mustWork=FALSE), sep=" ")
-#     writeLines(GDAL_VRT_run_command, base::paste(output_directory, "/", "GDAL_VRT_run_command.sh", sep=""))
-#     cmd_gdal_translate <- paste0("sh ", base::paste(output_directory, "/", "GDAL_VRT_run_command.sh", sep=""))
-#     
-#     res <- dockernet_call(dockername = "arosics", 
-#                           command = cmd_gdal_translate)
-#     
-#     # base::system(paste0("sh ", base::paste(output_directory, "/", "GDAL_VRT_run_command.sh", sep="")))
-#     
-#     #GDAL_VRT_run_command <- base::paste("gdal_translate -q -of VRT", gcp_args, multiband_image_to_coregister, base::normalizePath(path=base::paste(output_directory, "/", "multiband_file_with_GCP.vrt", sep=""), winslash="/", mustWork=FALSE), sep=" ")
-#     #base::system(GDAL_VRT_run_command)
-#     # warp input image using second order polynomial
-#     GDAL_WARP_run_command <- base::paste("gdalwarp -q -of GTiff -r near -order 2 -tap -tr 30 30 -t_srs", target_epsg, base::normalizePath(path=base::paste(output_directory, "/", "multiband_file_with_GCP.vrt", sep=""), winslash="/", mustWork=TRUE), output_file_path, sep=" ")
-#     
-#     res <- dockernet_call(dockername = "arosics", 
-#                           command = GDAL_WARP_run_command)
-#     
-#     # base::system(GDAL_WARP_run_command)
-#   }
-#   
-#   
-#   invisible(gc())
-#   #AAAAA ALTRA IDEA: se utilizzassi prima i tie points come quota per fare correzione dem e poi usassi invece riconoscimento 2D?
-#   #in questo modo prima correggo gli artefatti dovuti alla visualizzazione del satellite e poi coregistro le due immagini
-#   
-#   #convert DEM from geoid to ellipsoidal
-#   #gdalwarp -s_srs "+proj=longlat +datum=WGS84 +no_defs +geoidgrids=/space/put_PRISMA_he5_and_S2_tif_here/DEM/egm96_15.gtx" -t_srs "+proj=longlat +datum=WGS84 +no_def" /space/put_PRISMA_he5_and_S2_tif_here/DEM/Senales_2024_02.tif /space/put_PRISMA_he5_and_S2_tif_here/DEM/Senales_2024_02_ellipsoid.tif
-#   file.remove(coreg_proj_path_52)
-#   file.remove(coreg_proj_path)
-#   
-# }
 
 #get_footprint ----
 # define function to get PRISMA image footprint from product metadata
@@ -1262,12 +886,12 @@ define_extent <- function(he5_path, epsg, mask=NULL, extent=NULL, resolution=30)
 }
 
 #coregistration_to_s2 ----
-coregistration_to_s2_FF <- function(s2_path,
+coregistration_to_s2 <- function(s2_path,
                                  input_file_path,
                                  output_file_path,
                                  target_epsg, 
                                  target_ext, 
-                                 dem_path=NULL, 
+                                 dtm_path=NULL, 
                                  PRS_band_for_coreg,
                                  prisma_res,
                                  shift_x = 0, 
@@ -1373,16 +997,16 @@ coregistration_to_s2_FF <- function(s2_path,
   
   #FF il DEM non ha bisogno di altre operazioni per l'armonizzazione (es. resample) o queste vengono effettuate in passaggi precedenti?
   #project_dem if needed
-  if(!is.null(dem_path)){
-    dem_projected <- terra::rast(dem_path)
+  if(!is.null(dtm_path)){
+    dem_projected <- terra::rast(dtm_path)
     if(paste0("epsg:",terra::crs(dem_file, describe = T)$code) != target_epsg){
-      dem_in_path <- dem_path
-      dem_path <- gsub(".tif","_reprojected.tif",dem_path)
+      dem_in_path <- dtm_path
+      dtm_path <- gsub(".tif","_reprojected.tif",dtm_path)
       dem_projected <- terra::project(x = dem_projected, 
                                       y = target_epsg, 
                                       method = "bilinear", #FF suggerisco l'utilizzo di questo metodo di resampling per il DEM
                                       threads = TRUE,
-                                      filename = dem_path,
+                                      filename = dtm_path,
                                       filetype="GTiff", 
                                       progress=FALSE, 
                                       memfrac=0,
@@ -1414,7 +1038,7 @@ coregistration_to_s2_FF <- function(s2_path,
   }
   
   #orthorectification function using second-order RPF with GCPs 
-  if(!is.null(dem_path)){
+  if(!is.null(dtm_path)){
     gcp_prova <- gcp |> tidytable::rename(j = X_map, i = Y_map, x = easting, y = northing) |> #HERE I revert (X,Y) to (i,j) since PRISMA is taking in descending orbit #LET USER CHOOSE
       tidytable::mutate(x2 = x^2, y2 = y^2, z2 = z^2, xy = x*y, yz = y*z, xz = x*z)
     
@@ -1693,6 +1317,7 @@ add_PRISMA_metadata <- function(output_file_path,
                                 PRISMA_angle_info, #here I get the time
                                 PRISMA_wvl_info, #here I get the wavelength of the not smoothed
                                 full_230_bands,
+                                pristar_version,
                                 wopt
                                 ){
   
@@ -1710,22 +1335,21 @@ add_PRISMA_metadata <- function(output_file_path,
       tidytable::filter(BND_SEL %in% selection_vector) 
     
       band_wavelengths <- smoothed_config$center
-      # band_names <- paste0("B",sprintf("%03d",as.integer(gsub("B","",smoothed_config$Name))))
+      band_names_for_tif <- paste0("B",sprintf("%03d",as.integer(gsub("B","",smoothed_config$Name))))
       band_names <- smoothed_config$Name
       band_fwhms <- smoothed_config$fwhm
   }else{
-    # band_names <- paste0("B",sprintf("%03d",PRISMA_wvl_info$band))
+    band_names_for_tif <- paste0("B",sprintf("%03d",PRISMA_wvl_info$band))
     band_names <- paste0("B",PRISMA_wvl_info$band)
     band_wavelengths <- PRISMA_wvl_info$wl
     band_fwhms <- PRISMA_wvl_info$fwhm
   }
   
-  #read raster
-  input_file <- terra::rast(output_file_path)
-  
-  #write time
+  #set TIFF date, names
   datetime <- as.POSIXlt(as.POSIXct(gsub("T", " ",PRISMA_angle_info$date)))
-  terra::time(input_file) <- rep(x = datetime, times = terra::nlyr(input_file))
+  input_file <- set_TIFF_metadata(file_path = output_file_path,
+                    datetime = datetime,
+                    band_names = band_names_for_tif)
   
   #print raster
   output_file_path_envi <- gsub("\\.tif$",".envi",output_file_path)
@@ -1771,27 +1395,28 @@ add_PRISMA_metadata <- function(output_file_path,
       file = hdr_file_path,
       append = T)
   
+  cat("\n", paste0("pristar_ver = {",pristar_version, "}"),
+      file = hdr_file_path,
+      append = T)
+  
   #remove the xml file
   file.remove(list.files(dirname(output_file_path),
                          pattern = "*.xml$",
                          full.names = T))
   
-  aaa = terra::rast(output_file_path_envi)
+  #read envi file and write over the tif file, setting TIFF date, names
+  read_envi <- set_TIFF_metadata(file_path = output_file_path_envi,
+                                  datetime = datetime,
+                                  band_names = band_names_for_tif)
   
-  terra::writeRaster(aaa,
+  terra::writeRaster(read_envi,
                      output_file_path,
-                     overwrite =T)
-  
+                     overwrite = T,
+                     wopt = wopt)
   
   file.remove(list.files(dirname(output_file_path),
                          pattern = "*.envi$",
                          full.names = T))
-  
-  # file.remove(gsub("*.tif$",".hdr",output_file_path))
-  
-  # file.remove(list.files(dirname(output_file_path),
-  #                        pattern = "*.aux.json$",
-  #                        full.names = T))
 }
 
 #_____________________________________________________________________
@@ -1918,9 +1543,11 @@ read_ENVI_header <- function(header_path){
   vector <- 1:length(as.list(header_read))
   start <- vector[grepl("\\{",as.list(header_read)) & !grepl("\\}",as.list(header_read))] #NOT ACCEPTED start
   end <- vector[grepl("\\}",as.list(header_read)) & !grepl("\\{",as.list(header_read))] #NOT ACCEPTED end
-  from_start_to_end <- c()
-  for(i in 1:length(start)){
-    from_start_to_end[i] <- paste0(header_read[start[i]:end[i]], collapse = "") 
+  if(length(start)> 0){
+    from_start_to_end <- c()
+    for(i in 1:length(start)){
+      from_start_to_end[i] <- paste0(header_read[start[i]:end[i]], collapse = "") 
+    }
   }
   elaborated_indices <- sort(unique(c(c(rbind(start,end)),
                                       which((findInterval(x = vector, vec = c(rbind(start,end))) %% 2) != 0),
@@ -2045,4 +1672,61 @@ get_extent_MGRS <- function(input_file_path,
   extent_vect_utm_buff = terra::ext(vect_utm_buff)
   extent_MGRS <- terra::ext(c(floor(as.double(extent_vect_utm_buff[1])/prisma_res)*prisma_res, ceiling(as.double(extent_vect_utm_buff[2])/prisma_res)*prisma_res, floor(as.double(extent_vect_utm_buff[3])/prisma_res)*prisma_res, ceiling(as.double(extent_vect_utm_buff[4])/prisma_res)*prisma_res))
   return(extent_MGRS)
+}
+
+#set_TIFF_metadata ----
+set_TIFF_metadata <- function(file_path,
+                              datetime,
+                              band_names){
+  #read raster
+  input_file <- terra::rast(file_path)
+  
+  #write time
+  terra::time(input_file) <- rep(x = datetime, times = terra::nlyr(input_file))
+  
+  #write band names
+  names(input_file) <- band_names
+  
+  return(input_file)
+}
+
+#fill_ENVI_header ----
+fill_ENVI_header <- function(band_names=NULL,
+                              band_wl=NULL,
+                              band_fwhm=NULL,
+                              pristar_version=NULL,
+                             envi_header_path){
+  envi_header <- read_ENVI_header(envi_header_path)
+  
+  if(!is.null(band_names)){
+    envi_header <- envi_header[!grepl(x = envi_header,
+                                    pattern = "band names")]
+    
+    envi_header <- c(envi_header,paste0("band names = {",paste0("B",band_names, collapse = ", "), "}"))
+  }
+  
+  if(!is.null(band_wl)){
+    envi_header <- envi_header[!grepl(x = envi_header,
+                                      pattern = "wavelength")]
+    
+    envi_header <- c(envi_header,paste0("wavelength = {",paste0(band_wl, collapse = ", "), "}"),paste0("wavelength units = Nanometers"))
+  }
+  
+  if(!is.null(band_fwhm)){
+    envi_header <- envi_header[!grepl(x = envi_header,
+                                      pattern = "fwhm")]
+    
+    envi_header <- c(envi_header,paste0("fwhm = {",paste0(band_fwhm, collapse = ", "), "}"))
+  }
+  
+  if(!is.null(pristar_version)){
+    envi_header <- envi_header[!grepl(x = envi_header,
+                                      pattern = "pristar_version")]
+    
+    envi_header <- c(envi_header,paste0("pristar_ver = {",pristar_version, "}"))
+  }
+  
+  writeLines(text = envi_header,
+             con = envi_header_path,
+             sep = '\n')
 }

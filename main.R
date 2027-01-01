@@ -218,7 +218,7 @@ PRISTAR_processing <- function(root_folder,
                                                  output_file_path = output_file_path)
       
       ##1.3.2.1 "coreg" operation ----
-      if(current_operation == "coreg"){
+      if(current_operation == "coreg" || current_operation == "ortho"){
         #define extent
         extent_MGRS <- get_extent_MGRS(input_file_path = input_file_path,
                                        target_epsg = target_epsg,
@@ -238,17 +238,32 @@ PRISTAR_processing <- function(root_folder,
                              overwrite = T)
           
           #apply coregistration to the stack
-          coregistration_to_s2_FF(s2_path = s2_path,
-                                  input_file_path = input_stack_path,
-                                  output_file_path = output_stack_path,
-                                  target_epsg = target_epsg, 
-                                  target_ext = target_ext, 
-                                  PRS_band_for_coreg = coreg_band_db$prs_band,
-                                  prisma_res = prisma_res,
-                                  shift_x = shift_x, 
-                                  shift_y = shift_y,
-                                  wopt = wopt
-          )
+          if(current_operation == "ortho"){
+            #orthoprojection procedure
+            coregistration_to_s2(s2_path = s2_path,
+                                 input_file_path = input_stack_path,
+                                 output_file_path = output_stack_path,
+                                 target_epsg = target_epsg, 
+                                 target_ext = target_ext, 
+                                 PRS_band_for_coreg = coreg_band_db$prs_band,
+                                 prisma_res = prisma_res,
+                                 shift_x = shift_x, 
+                                 shift_y = shift_y,
+                                 dtm_path = dtm_path,
+                                 wopt = wopt)
+          }else{
+            #coregistration procedure
+            coregistration_to_s2(s2_path = s2_path,
+                                 input_file_path = input_stack_path,
+                                 output_file_path = output_stack_path,
+                                 target_epsg = target_epsg, 
+                                 target_ext = target_ext, 
+                                 PRS_band_for_coreg = coreg_band_db$prs_band,
+                                 prisma_res = prisma_res,
+                                 shift_x = shift_x, 
+                                 shift_y = shift_y,
+                                 wopt = wopt)
+          }
           
           #split reflectance and cloud mask
           read_full_plus_cloud <- terra::rast(output_stack_path)
@@ -268,17 +283,32 @@ PRISTAR_processing <- function(root_folder,
           #procedure without cloud in stack
           
           #apply coregistration to the reflectance image
-          coregistration_to_s2_FF(s2_path = s2_path,
-                                  input_file_path = input_file_path,
-                                  output_file_path = output_file_path,
-                                  target_epsg = target_epsg, 
-                                  target_ext = target_ext, 
-                                  PRS_band_for_coreg = coreg_band_db$prs_band,
-                                  prisma_res = prisma_res,
-                                  shift_x = shift_x, 
-                                  shift_y = shift_y,
-                                  wopt = wopt
-          )
+          if(current_operation == "ortho"){
+            #orthoprojection procedure
+            coregistration_to_s2(s2_path = s2_path,
+                                 input_file_path = input_file_path,
+                                 output_file_path = output_file_path,
+                                 target_epsg = target_epsg, 
+                                 target_ext = target_ext, 
+                                 PRS_band_for_coreg = coreg_band_db$prs_band,
+                                 prisma_res = prisma_res,
+                                 shift_x = shift_x, 
+                                 shift_y = shift_y,
+                                 dtm_path = dtm_path,
+                                 wopt = wopt)
+          }else{
+            #coregistration procedure
+            coregistration_to_s2(s2_path = s2_path,
+                                 input_file_path = input_file_path,
+                                 output_file_path = output_file_path,
+                                 target_epsg = target_epsg, 
+                                 target_ext = target_ext, 
+                                 PRS_band_for_coreg = coreg_band_db$prs_band,
+                                 prisma_res = prisma_res,
+                                 shift_x = shift_x, 
+                                 shift_y = shift_y,
+                                 wopt = wopt)
+          }
         }
         
         #remove temp files
@@ -354,6 +384,7 @@ PRISTAR_processing <- function(root_folder,
                n_threads = n_threads,
                aod_fixed = aod_fixed,
                wopt = wopt,
+               pristar_version = pristar_version,
                dtm_path = dtm_path)
         
       }
@@ -366,6 +397,7 @@ PRISTAR_processing <- function(root_folder,
                             PRISMA_angle_info = PRISMA_angle_info,
                             PRISMA_config = PRISMA_config,
                             full_230_bands = full_230_bands,
+                            pristar_version,
                             wopt = wopt)
       }
       
