@@ -25,7 +25,7 @@ PRISTAR-GEOSPEC tool can help you in:
 - DEM-guided orthoprojection of PRISMA with DEM and Sentinel-2 image using AROSICS and Rational Polynomial Function (RPF);
 - coregistration of PRISMA to Sentinel-2 image using AROSICS and gdalwarp. For images where GNSS has gone wrong, this procedure is helped with a rigid shift that you can do with a built-in tool;
 - spectral smoothing and bad-bands removal;
-- regriding and cropping the PRISMA image to a master PRISMA image so as you can create time series stack of PRISMA images;
+- regridding and cropping the PRISMA image to a master PRISMA image so as you can create time series stack of PRISMA images;
 - keeping all the useful metadata (central wavelengths, FWHMs, band names, cloud mask) of the image;
 - having each intermediate step of all the processing done over the original ASI PRISMA "standard" image in a standardized folder structure and with a coherent naming convention;
 - apply all this workflow to an entire archive of time series of PRISMA images over the same area without much effort in organising the data thanks to the already-prepared folder structure.
@@ -115,7 +115,7 @@ An example of content of the `config_folder/put_PRISMA_he5_and_S2_tif_here/PRS_L
 # HOW TO USE IT
 You will see a list of files. Click on `main.R`. Here you will see the script configuration file where you can manage the processing of the images. Here is the list of the parameters with their explaination:
 
-- `regrid_option`: when using the `regrid` step this will be the regriding method, namely `N` for nearest neighbour, `C` for cubic-spline and `B` for bilinear. If you don't know the default `N` will be a conservative choice;
+- `regrid_option`: when using the `regrid` step this will be the regridding method, namely `N` for nearest neighbour, `C` for cubic-spline and `B` for bilinear. If you don't know the default `N` will be a conservative choice;
 - `full_230_bands`: when using the `smooth` step this will interpolate the bad bands (if `TRUE`) or will just remove the bad bands (if `FALSE`);
 - `PRS_band_for_coreg`: when using the `coreg` step this will be the band number to use for coregistration procedure;
 - `shift`: when using the `coreg` step this will enable the rigid shift of the image (if `TRUE`);
