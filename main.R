@@ -48,7 +48,8 @@ dir.create(OUTPUTFOLDER)
 source("/config_folder/functions.R")
 #input files identification and output folder structure creation
 folder_structure_creation(INPUTFOLDER = INPUTFOLDER,
-                          OUTPUTFOLDER = OUTPUTFOLDER)
+                          OUTPUTFOLDER = OUTPUTFOLDER,
+                          wopt = wopt)
 
 dtm_path = paste0(OUTPUTFOLDER,"/DTM.tif")
 aoi_path = paste0(OUTPUTFOLDER,"/AOI.gpkg")
@@ -190,7 +191,7 @@ PRISTAR_processing <- function(root_folder,
     for(index_of_chained_operations in 1:number_of_chained_operations){
       current_operation <- select_chained_operations[index_of_chained_operations]
       
-      ###1.3.2.0 check vector_chain ----
+      ###1.3.2.0 check vector chain ----
       name_of_current_output_folder <- check_folder_chain(name_of_current_output_folder = name_of_current_output_folder, 
                                                           out_folder = out_folder, 
                                                           current_operation = current_operation)
@@ -239,6 +240,7 @@ PRISTAR_processing <- function(root_folder,
           
           #apply coregistration to the stack
           if(current_operation == "ortho"){
+            print("ORTHOCORRECTION")
             #orthoprojection procedure
             coregistration_to_s2(s2_path = s2_path,
                                  input_file_path = input_stack_path,
@@ -249,9 +251,9 @@ PRISTAR_processing <- function(root_folder,
                                  prisma_res = prisma_res,
                                  shift_x = shift_x, 
                                  shift_y = shift_y,
-                                 dtm_path = dtm_path,
-                                 wopt = wopt)
+                                 dtm_path = dtm_path)
           }else{
+            print("COREGISTRATION")
             #coregistration procedure
             coregistration_to_s2(s2_path = s2_path,
                                  input_file_path = input_stack_path,
@@ -261,8 +263,7 @@ PRISTAR_processing <- function(root_folder,
                                  PRS_band_for_coreg = coreg_band_db$prs_band,
                                  prisma_res = prisma_res,
                                  shift_x = shift_x, 
-                                 shift_y = shift_y,
-                                 wopt = wopt)
+                                 shift_y = shift_y)
           }
           
           #split reflectance and cloud mask
@@ -284,6 +285,7 @@ PRISTAR_processing <- function(root_folder,
           
           #apply coregistration to the reflectance image
           if(current_operation == "ortho"){
+            print("ORTHOCORRECTION")
             #orthoprojection procedure
             coregistration_to_s2(s2_path = s2_path,
                                  input_file_path = input_file_path,
@@ -294,9 +296,9 @@ PRISTAR_processing <- function(root_folder,
                                  prisma_res = prisma_res,
                                  shift_x = shift_x, 
                                  shift_y = shift_y,
-                                 dtm_path = dtm_path,
-                                 wopt = wopt)
+                                 dtm_path = dtm_path)
           }else{
+            print("COREGISTRATION")
             #coregistration procedure
             coregistration_to_s2(s2_path = s2_path,
                                  input_file_path = input_file_path,
@@ -306,8 +308,7 @@ PRISTAR_processing <- function(root_folder,
                                  PRS_band_for_coreg = coreg_band_db$prs_band,
                                  prisma_res = prisma_res,
                                  shift_x = shift_x, 
-                                 shift_y = shift_y,
-                                 wopt = wopt)
+                                 shift_y = shift_y)
           }
         }
         
@@ -329,14 +330,12 @@ PRISTAR_processing <- function(root_folder,
         if(!is.null(input_cloud_path) & !is.null(output_cloud_path)){
           crop_function(aoi_path = aoi_path,
                         input_file_path = input_cloud_path, 
-                        output_file_path = output_cloud_path,
-                        wopt = wopt)
+                        output_file_path = output_cloud_path)
         }
         
         crop_function(aoi_path = aoi_path,
                       input_file_path = input_file_path, 
-                      output_file_path = output_file_path,
-                      wopt = wopt)
+                      output_file_path = output_file_path)
       }
       
       ##1.3.2.3 "smooth" operation ----
@@ -354,7 +353,6 @@ PRISTAR_processing <- function(root_folder,
                        PRISMA_wvl_info = PRISMA_wvl_info,
                        full_230_bands = full_230_bands,
                        n_threads = n_threads,
-                       wopt = wopt,
                        output_file_path = output_file_path)
       }
       
@@ -383,23 +381,21 @@ PRISTAR_processing <- function(root_folder,
                PRISMA_angle_info = PRISMA_angle_info,
                n_threads = n_threads,
                aod_fixed = aod_fixed,
-               wopt = wopt,
                pristar_version = pristar_version,
                dtm_path = dtm_path)
         
       }
       
-      ##1.3.2.5 "add_metadata" operation ----
-      if(current_operation != "isofit"){
-        print("ADD PRISMA METADATA")
+      ##1.3.2.5 adding metadata to the result  ----
+      print("ADD PRISMA METADATA")
         add_PRISMA_metadata(output_file_path = output_file_path,
                             PRISMA_wvl_info = PRISMA_wvl_info,
                             PRISMA_angle_info = PRISMA_angle_info,
                             PRISMA_config = PRISMA_config,
                             full_230_bands = full_230_bands,
-                            pristar_version,
-                            wopt = wopt)
-      }
+                            pristar_version = pristar_version,
+                            wopt = wopt,
+                            save_steps = save_steps)
       
     }
     invisible(gc())
@@ -423,12 +419,16 @@ PRISTAR_processing <- function(root_folder,
 lapply(root_folders, PRISTAR_processing,
        procedure_order = procedure_order,
        n_threads = n_threads,
+       pristar_version = pristar_version,
+       save_steps = save_steps,
        shift_y = shift_y,
        shift_x = shift_x,
-       shift = shift,
+       prisma_res = prisma_res,
+       target_epsg = target_epsg,
        coreg_band_db = coreg_band_db,
+       aod_fixed = aod_fixed,
+       dtm_path = dtm_path,
        full_230_bands = full_230_bands,
-       dem_path = DTM,
-       vect_path = AOI,
-       save_steps = save_steps)
+       aoi_path = aoi_path,
+       wopt = wopt)
 

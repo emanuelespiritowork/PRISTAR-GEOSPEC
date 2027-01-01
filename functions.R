@@ -23,7 +23,7 @@ try_read_raster <- function(x){
   return(tryCatch(terra::rast(x), error = function(e){NULL}))
 }
 
-folder_structure_creation <- function(INPUTFOLDER, OUTPUTFOLDER){
+folder_structure_creation <- function(INPUTFOLDER, OUTPUTFOLDER, wopt){
   all_files <- list.files(path = INPUTFOLDER, full.names = T)
   
   prisma_images <- list.files(pattern = "^PRS.*\\.he5$", path = INPUTFOLDER,
@@ -69,7 +69,8 @@ folder_structure_creation <- function(INPUTFOLDER, OUTPUTFOLDER){
   }
   
   sf::st_write(obj = AOI, dsn = paste0(OUTPUTFOLDER,"/AOI.gpkg"))
-  terra::writeRaster(x = DTM, filename = paste0(OUTPUTFOLDER,"/DTM.tif"))
+  terra::writeRaster(x = DTM, filename = paste0(OUTPUTFOLDER,"/DTM.tif"),
+                     wopt = wopt)
 }
 
 #_____________________________________________________________________
@@ -187,7 +188,7 @@ prismaread_function <- function(product_type,
     ATCOR = T
   )
   
-  compress_file(file_path = list.files(unchained_out_folder, full.names = T,
+  compress_TIFF_file(file_path = list.files(unchained_out_folder, full.names = T,
                                        pattern = "*FULL.tif$"),
                 wopt = wopt)
   
@@ -299,7 +300,6 @@ isofit_atcor <- function(output_file_path,
                          PRISMA_wvl_info, 
                          root_folder,
                          n_threads,
-                         wopt,
                          pristar_version,
                          dtm_path,
                          PRISMA_angle_info,
@@ -318,10 +318,10 @@ isofit_atcor <- function(output_file_path,
                      overwrite = T,
                      # gdal = "ENVI",
                      filetype = "ENVI",
-                     NAflag = -9999)
+                     NAflag = -9999) #needed for ISOFIT, not in documentation but after try and repeat
   rdn_hdr_file_path <- paste0(rdn_file_path,".hdr")
-    
-  #fill the hdr with metadata
+  
+  #needed wavelength in RDN for ISOFIT simulation
   band_names <- PRISMA_wvl_info$band
   band_wl <- PRISMA_wvl_info$wl
   band_fwhm <- PRISMA_wvl_info$fwhm
@@ -340,43 +340,32 @@ isofit_atcor <- function(output_file_path,
   #####################
   ####### Creation of LOC file
   #####################
-  raster_read_wgs <- terra::project(raster_read, "+init=EPSG:4326")
-  longitude_wgs <- terra::init(raster_read_wgs, "x")
-  latitude_wgs <- terra::init(raster_read_wgs, "y")
+  coords <- c(terra::init(raster_read, 'x'), terra::init(raster_read, 'y'))
+  names(coords) <- c('x', 'y')
+  values(coords) <- sf::sf_project(from = paste0("EPSG:",terra::crs(raster_read, describe = T)$code), 
+                                   to = "EPSG:4326", coords)
+  names(coords) <- c("Longitude [degrees]","Latitude [degrees]")
   
-  longitude <- terra::project(longitude_wgs, terra::crs(raster_read))
-  latitude <- terra::project(latitude_wgs, terra::crs(raster_read))
+  dtm <- terra::rast(dtm_path)
   
-  longitude_resample <- terra::resample(longitude, raster_read)
-  longitude_crop <- terra::crop(longitude_resample, raster_read)
-  longitude_mask <- terra::mask(longitude_crop, raster_read[[1]])
+  #the resample of the DTM is needed if either the user has not done yet the coregistration 
+  #to the MGRS tile grid or the DTM has not already coregistered to the MGRS tile grid
+  dtm_resample <- terra::resample(dtm, raster_read, method = "near")
+  names(dtm_resample) <- "Elevation [meters]"
   
-  latitude_resample <- terra::resample(latitude, raster_read)
-  latitude_crop <- terra::crop(latitude_resample, raster_read)
-  latitude_mask <- terra::mask(latitude_crop, raster_read[[1]])
-  
-  dem_folder <- "/config_folder/DEM"
-  
-  dtm <- terra::rast(list.files(path = dem_folder,
-                                pattern = "dtm",
-                                full.names = T,
-                                recursive = F))
-  
-  
-  dtm_resample <- terra::resample(dtm, raster_read)
-  dtm_crop <- terra::crop(dtm_resample, raster_read)
-  dtm_mask <- terra::mask(dtm_crop, raster_read[[1]])
-  
-  loc_raster <- c(longitude_mask, 
-                  latitude_mask,
-                  dtm_mask)
+  loc_raster <- c(coords, 
+                  dtm_resample)
   
   loc_file_path <- paste0(base::dirname(output_file_path),"/",gsub("_L1_","",gsub("*.tif$","_loc",basename(input_file_path))))
-  terra::writeRaster(loc_raster,
-                     loc_file_path,
-                     overwrite = T,
-                     filetype = "ENVI",
-                     NAflag = -9999)
+  
+  loc_raster_crop <- terra::crop(x = loc_raster,
+              y = raster_read)
+  
+  terra::mask(x = loc_raster_crop, mask = raster_read[[1]],
+              filename = loc_file_path,
+              overwrite = T,
+              filetype = "ENVI",
+              NAflag = -9999)
   
   file.remove(list.files(base::dirname(output_file_path),
                          pattern = "*.xml$",
@@ -385,120 +374,83 @@ isofit_atcor <- function(output_file_path,
   #####################
   ####### Creation of OBS file
   #####################
-  
-  #NAN presenti in slant 
   slant_path <- terra::rast(raster_read[[1]], 
                         vals = PRISMA_angle_info$slant_path,
-                        names = "slant_path")
-  
-  slant_path_resample <- terra::resample(slant_path, raster_read)
-  slant_path_crop <- terra::crop(slant_path_resample, raster_read)
-  slant_path_mask <- terra::mask(slant_path_crop, raster_read[[1]])
+                        names = "Path length [meters]")
   
   sunzen <- terra::rast(raster_read[[1]], 
                               vals = PRISMA_angle_info$sun_zenith,
-                              names = "sunzen")
-  
-  sunzen_resample <- terra::resample(sunzen, raster_read)
-  sunzen_crop <- terra::crop(sunzen_resample, raster_read)
-  sunzen_mask <- terra::mask(sunzen_crop, raster_read[[1]])
+                              names = "To-sun zenith [degrees]")
   
   sunaz <- terra::rast(raster_read[[1]], 
                        vals = PRISMA_angle_info$sun_azimuth,
-                       names = "sunaz")
-  
-  sunaz_resample <- terra::resample(sunaz, raster_read)
-  sunaz_crop <- terra::crop(sunaz_resample, raster_read)
-  sunaz_mask <- terra::mask(sunaz_crop, raster_read[[1]])
+                       names = "To-sun azimuth [degrees]")
   
   senaz <- terra::rast(raster_read[[1]], 
                        vals = PRISMA_angle_info$sensor_azimuth,
-                       names = "senaz")
-  
-  senaz_resample <- terra::resample(senaz, raster_read)
-  senaz_crop <- terra::crop(senaz_resample, raster_read)
-  senaz_mask <- terra::mask(senaz_crop, raster_read[[1]])
+                       names = "To-sensor azimuth [degrees]")
   
   senzen <- terra::rast(raster_read[[1]], 
                         vals = PRISMA_angle_info$sensor_zenith,
-                        names = "senzen")
-  
-  senzen_resample <- terra::resample(senzen, raster_read)
-  senzen_crop <- terra::crop(senzen_resample, raster_read)
-  senzen_mask <- terra::mask(senzen_crop, raster_read[[1]])
+                        names = "To-sensor zenith [degrees]")
   
   utc <- terra::rast(raster_read[[1]], 
                         vals = lubridate::hour(as.POSIXct(gsub("T", " ",PRISMA_angle_info$date))) + 1/60 * lubridate::minute(as.POSIXct(gsub("T", " ",PRISMA_angle_info$date))) + 1/3600 *  lubridate::second(as.POSIXct(gsub("T", " ",PRISMA_angle_info$date))),
-                        names = "utc")
+                        names = "UTC time [decimal]")
   
-  utc_resample <- terra::resample(utc, raster_read)
-  utc_crop <- terra::crop(utc_resample, raster_read)
-  utc_mask <- terra::mask(utc_crop, raster_read[[1]])
+  #FF: before computing the aspect and the slope from the DTM, the DTM is bilinear-resampled
+  #this should arise quality and continuity of aspect and slope computation
+  dtm_resample_b <- terra::resample(dtm, raster_read, method = "bilinear")
   
-  aspect <- terra::rast(list.files(path = dem_folder,
-                                   pattern = "aspect",
-                                   full.names = T,
-                                   recursive = F))
+  aspect <- terra::terrain(x = dtm_resample_b, 
+                           v = "aspect",
+                           unit = "degrees")
+  names(aspect) <- "Aspect [degrees]"
   
-  aspect_resample <- terra::resample(aspect, raster_read)
-  aspect_crop <- terra::crop(aspect_resample, raster_read)
-  aspect_mask <- terra::mask(aspect_crop, raster_read[[1]])
+  slope <- terra::terrain(x = dtm_resample_b, 
+                           v = "slope",
+                           unit = "degrees")
+  names(slope) <- "Slope [degrees]"
   
-  slope <- terra::rast(list.files(path = dem_folder,
-                                  pattern = "slope",
-                                  full.names = T,
-                                  recursive = F))
+  cos_phase <- cos(sunzen) * cos(senzen) + sin(sunzen) * sin(senzen) * cos(sunaz - senaz)
+  phase <- acos(cos_phase)
+  phase_deg <- phase * 180 / pi
+  names(phase_deg) <- "Phase angle [degrees]"
   
-  slope_resample <- terra::resample(slope, raster_read)
-  slope_crop <- terra::crop(slope_resample, raster_read)
-  slope_mask <- terra::mask(slope_crop, raster_read[[1]])
-  
-  cos_phase_mask <- cos(sunzen_mask) * cos(senzen_mask) + sin(sunzen_mask) * sin(senzen_mask) * cos(sunaz_mask - senaz_mask)
-  phase_mask <- acos(cos_phase_mask)
-  phase_deg_mask <- phase_mask * 180 / pi
-  names(phase_deg_mask) <- "phase_deg"
-  
-  cos_local_solar_ill_angle_mask <- cos(sunzen_mask) * cos(slope_mask) + sin(sunzen_mask) * sin(slope_mask) * cos(sunaz_mask - aspect_mask)
-  names(cos_local_solar_ill_angle_mask) <- "cos(i)"
+  cos_local_solar_ill_angle <- cos(sunzen) * cos(slope) + sin(sunzen) * sin(slope) * cos(sunaz - aspect)
+  names(cos_local_solar_ill_angle) <- "Cosine of the local solar illumination angle [unitless]"
   
   #approximate based on ESA computation. To search the same method used by ASI to compute earth sun distance
-  earth_sun_distance <- satellite::calcEarthSunDist(date = as.Date(as.POSIXct(gsub("T", " ",PRISMA_angle_info$date))), formula = "ESA")
-  earth_sun_distance_raster <- terra::rast(raster_read[[1]],
-                                           vals = earth_sun_distance,
-                                           names = "earth_sun_distance")
-  earth_sun_distance_resample <- terra::resample(earth_sun_distance_raster, raster_read)
-  earth_sun_distance_crop <- terra::crop(earth_sun_distance_resample, raster_read)
-  earth_sun_distance_mask <- terra::mask(earth_sun_distance_crop, raster_read[[1]])
+  earth_sun_distance_value <- satellite::calcEarthSunDist(date = as.Date(as.POSIXct(gsub("T", " ",PRISMA_angle_info$date))), formula = "ESA")
+  earth_sun_distance <- terra::rast(raster_read[[1]],
+                                           vals = earth_sun_distance_value,
+                                           names = "Earth-sun distance [AU]")
   
-  obs_raster <- c(slant_path_mask, 
-                  senaz_mask,
-                  senzen_mask,
-                  sunaz_mask,
-                  sunzen_mask,
-                  phase_deg_mask,
-                  slope_mask,
-                  aspect_mask,
-                  cos_local_solar_ill_angle_mask,
-                  utc_mask,
-                  earth_sun_distance_mask) 
+  obs_raster <- c(slant_path, 
+                  senaz,
+                  senzen,
+                  sunaz,
+                  sunzen,
+                  phase_deg,
+                  slope,
+                  aspect,
+                  cos_local_solar_ill_angle,
+                  utc,
+                  earth_sun_distance) 
   
   obs_file_path <- paste0(base::dirname(output_file_path),"/",gsub("_L1_","",gsub("*.tif$","_obs",basename(input_file_path))))
-  terra::writeRaster(obs_raster,
-                     obs_file_path,
-                     overwrite = T,
-                     filetype = "ENVI",
-                     NAflag = -9999)
+  obs_raster_crop <- terra::crop(x = obs_raster,
+                                 y = raster_read)
+  
+  terra::mask(x = obs_raster_crop, mask = raster_read[[1]],
+              filename = obs_file_path,
+              overwrite = T,
+              filetype = "ENVI",
+              NAflag = -9999)
   
   file.remove(list.files(base::dirname(output_file_path),
                          pattern = "*.xml$",
                          full.names = T))
-  #####################
-  ####### Renaming files for isofit
-  #####################
-  #remove .envi extension
-  
-  #change name from PRS_L1_YYYYMMDDTHHMMSS to PRSYYYYMMDDTHHMMSS
-  
   
   #####################
   ####### Running isofit
@@ -530,16 +482,18 @@ isofit_atcor <- function(output_file_path,
   
   write(x = res$stderr, paste0(base::dirname(output_file_path),"/results/log.txt"))
   
-  #the header of the output ENVI file lacks the geographic coordinates that we can steal from rdn file
+  #ISSUE: when ISOFIT produces the ENVI header of the output RFL file, this lacks 
+  #the geographic coordinates. We can steal them from the ENVI header of the RDN file
+  #ISSUE: when ISOFIT produces the ENVI header it misses the no data value. We again steal
+  #it from ENVI header
+  rdn_header = read_ENVI_header(rdn_hdr_file_path)
+  map_info = gsub("\\}","",gsub(pattern = "map info = \\{", replacement = "",
+                  x = rdn_header[grepl(pattern = "map info", x = rdn_header)]))
+  coordinate_system_string = gsub("\\}","",gsub(pattern = "coordinate system string = \\{", replacement = "",
+                                                x = rdn_header[grepl(pattern = "coordinate system string", x = rdn_header)]))
+  data_ignore_value = gsub("data ignore value = ","",rdn_header[grepl(pattern = "data ignore value", x= rdn_header)])
   
-  new_header <- read_ENVI_header(header_path = rdn_hdr_file_path)
-  
-  # file_to_copy <- terra::rast(paste0(dirname(output_file_path),"/results/output/",strsplit(x = basename(rdn_file_path), split = "_")[[1]][[1]],"_rfl"))
-  # 
-  # terra::writeRaster(x = file_to_copy,
-  #                    filename = gsub("*.tif$",".envi",output_file_path),
-  #                    overwrite = T)
-  
+  #We now copy the RFL header and file and insert metadata
   file.copy(from = paste0(dirname(output_file_path),"/results/output/",strsplit(x = basename(rdn_file_path), split = "_")[[1]][[1]],"_rfl"),
             to = gsub("*.tif$","",output_file_path),
             copy.mode = F)
@@ -548,99 +502,26 @@ isofit_atcor <- function(output_file_path,
             to = gsub("*.tif$",".hdr",output_file_path),
             copy.mode = F)
   
-  # file.copy(from = paste0(dirname(output_file_path),"/results/output/",strsplit(x = basename(rdn_file_path), split = "_")[[1]][[1]],"_h2o.hdr"),
-  #           to = dirname(gsub("*.tif$",".hdr",output_file_path)))
+  fill_ENVI_header(envi_header_path = gsub("*.tif$",".hdr",output_file_path),
+                   map_info = map_info,
+                   coordinate_system_string = coordinate_system_string,
+                   data_ignore_value = data_ignore_value)
   
-  # file.access(paste0(dirname(output_file_path),"/results/output/",strsplit(x = basename(rdn_file_path), split = "_")[[1]][[1]],"_rfl"), 4)
-  # 
-  # file.access(paste0(dirname(output_file_path),"/results/output/",strsplit(x = basename(rdn_file_path), split = "_")[[1]][[1]],"_rfl.hdr"), 4)
-  # 
-  # file.access(paste0(dirname(output_file_path),"/results/output/",strsplit(x = basename(rdn_file_path), split = "_")[[1]][[1]],"_h2o.hdr"), 4)
-  # 
-  # system()
+  rfl_envi <- terra::rast(gsub("*.tif$","",output_file_path))
   
-  # file.copy(from = paste0(dirname(output_file_path),"/results/output/",strsplit(x = basename(rdn_file_path), split = "_")[[1]][[1]],"_h20.hdr"),
-  #           to = paste0(dirname(output_file_path),"/results/output/",strsplit(x = basename(rdn_file_path), split = "_")[[1]][[1]],"_rfl.hdr"))
-  
-  old_header <- read_ENVI_header(header_path = gsub("*.tif$",".hdr",output_file_path))
-  # old_header <- read_ENVI_header(header_path = paste0(dirname(output_file_path),"/results/output/",strsplit(x = basename(rdn_file_path), split = "_")[[1]][[1]],"_rfl.hdr"))
-  
-  file.remove(gsub("*.tif$",".hdr",output_file_path))
-  
-  old_header <- old_header[!grepl(x = old_header,
-                                  pattern = "map info")]
-  
-  old_header <- old_header[!grepl(x = old_header,
-                    pattern = "band names")]
-  
-  old_header <- old_header[!grepl(x = old_header,
-                                  pattern = "bbl")]
-  
-  old_header <- old_header[!grepl(x = old_header,
-                                  pattern = "wavelength")]
-  
-  old_header <- old_header[!grepl(x = old_header,
-                                  pattern = "fwhm")]
-  
-  map_info <- new_header[grepl(x = new_header,
-        pattern = "map info")]
-  
-  band_names <- new_header[grepl(x = new_header,
-                                          pattern = "band names")]
-  
-  band_names <- band_names[grepl(pattern = "B", x = band_names)]
-  
-  wavelengths <- new_header[grepl(x = new_header,
-                                             pattern = "wavelength")]
-  
-  fwhm <- new_header[grepl(x = new_header,
-                                      pattern = "fwhm")]
-  
-  CRS <- new_header[grepl(x = new_header,
-                                      pattern = "coordinate system")]
-  
-  writeLines(old_header, 
-      con = gsub("*.tif$",".hdr",output_file_path))
-  
-  cat(c(map_info,"\n"), 
-      file = gsub("*.tif$",".hdr",output_file_path),
-      append = T)
-  
-  cat(c(paste0(band_names, collapse = "\n"),"\n"), 
-      file = gsub("*.tif$",".hdr",output_file_path),
-      append = T)
-  
-  cat(c(paste0(wavelengths, collapse = "\n"), "\n"),
-      file = gsub("*.tif$",".hdr",output_file_path),
-      append = T)
-  
-  cat(c(paste0(fwhm, collapse = "\n"),"\n"),
-      file = gsub("*.tif$",".hdr",output_file_path),
-      append = T)
-  
-  cat(c(paste0(CRS, collapse = "\n"), "\n"),
-      file = gsub("*.tif$",".hdr",output_file_path),
-      append = T)
-  
-  cat(c(paste0("pristar_ver = {",pristar_version, "}"), "\n"),
-      file = gsub("*.tif$",".hdr",output_file_path),
-      append = T)
-  
-  envi_file_read <- terra::rast(gsub("*.tif$","",output_file_path))
-  
-  envi_file_mask <- terra::mask(x = envi_file_read, 
-                                mask = raster_read)
-  
-  
-  terra::writeRaster(x = envi_file_mask,
-                       filename = output_file_path,
-                       overwrite = T)
+  terra::writeRaster(rfl_envi,
+                     output_file_path,
+                     overwrite = T)
   
   file.remove(gsub("*.tif$","",output_file_path))
-  # file.remove(gsub("*.tif$",".hdr",output_file_path))
+  
   file.remove(list.files(path = dirname(output_file_path),
                          pattern = "*.xml$",
                          full.names = T))
+  
+  #ISSUE: we want to copy dates from RDN file, they are not safely stored in the RFL file
+  file.copy(from = gsub("*.hdr$",".aux.json",rdn_hdr_file_path),
+            to = gsub("*.tif$",".envi.aux.json",output_file_path)) 
 }
 
 #run_ISOFIT ----
@@ -895,8 +776,7 @@ coregistration_to_s2 <- function(s2_path,
                                  PRS_band_for_coreg,
                                  prisma_res,
                                  shift_x = 0, 
-                                 shift_y = 0,
-                                 wopt
+                                 shift_y = 0
 ){
   #get all epsg and read input prisma raster image
   s2_read <- terra::rast(s2_path)
@@ -927,7 +807,8 @@ coregistration_to_s2 <- function(s2_path,
                  dx = shift_x, 
                  dy = shift_y)
     terra::writeRaster(x = prisma_shifted,
-                       filename = coreg_proj_shift_path)
+                       filename = coreg_proj_shift_path,
+                       overwrite = T)
   }else{
     prisma_shifted <- prisma_projected
     coreg_proj_shift_path <- coreg_proj_path
@@ -1180,9 +1061,6 @@ coregistration_to_s2 <- function(s2_path,
     
     res <- dockernet_call(dockername = "arosics", 
                           command = GDAL_WARP_run_command)
-    
-    compress_file(file_path = output_file_path,
-                  wopt = wopt)
   }
   
   invisible(gc())
@@ -1199,8 +1077,7 @@ coregistration_to_s2 <- function(s2_path,
 #_____________________________________________________________________
 crop_function <- function(aoi_path,
                           input_file_path,
-                          output_file_path,
-                          wopt){
+                          output_file_path){
   raster_read = terra::rast(input_file_path)
   current_epsg = paste0("EPSG:",terra::crs(raster_read, describe = T)$code)
   vect_read = terra::project(terra::vect(aoi_path),current_epsg)
@@ -1211,8 +1088,7 @@ crop_function <- function(aoi_path,
   
   terra::writeRaster(x = raster_mask,
                      filename = output_file_path,
-                     overwrite = T,
-                     wopt = wopt)
+                     overwrite = T)
 }
 
 #_____________________________________________________________________
@@ -1224,8 +1100,7 @@ smooth_spectra <- function(input_file_path,
                            PRISMA_wvl_info,
                            output_file_path,
                            full_230_bands,
-                           n_threads = 1,
-                           wopt
+                           n_threads = 1
 ){
   #prev version: input_wvl <- PRISMA_config$center
   input_wvl <- PRISMA_wvl_info$wl
@@ -1289,8 +1164,7 @@ smooth_spectra <- function(input_file_path,
   
   terra::writeRaster(x = smoothed_file,
                      filename = output_file_path,
-                     overwrite = T,
-                     wopt = wopt)
+                     overwrite = T)
 }
 
 spline_fun <- function(pixel, band_center_input, bad_bands_pos, band_center_output, df = 40) {
@@ -1351,69 +1225,46 @@ add_PRISMA_metadata <- function(output_file_path,
                     datetime = datetime,
                     band_names = band_names_for_tif)
   
-  #print raster
+  #write the TIFF with datetime and bands in it
+  if(save_steps){
+    terra::writeRaster(input_file,
+                       gsub("*.tif$","_temp.tif",output_file_path),
+                       overwrite = T,
+                       wopt = wopt)
+  }else{
+    terra::writeRaster(input_file,
+                       gsub("*.tif$","_temp.tif",output_file_path),
+                       overwrite = T)
+  }
+  
+  file.remove(output_file_path)
+  file.rename(from = gsub("*.tif$","_temp.tif",output_file_path),
+              to = output_file_path)
+  
+  #if an hdr already exists (e.g. ISOFIT generated) we preserve its information
+  #otherwise we generate it
   output_file_path_envi <- gsub("\\.tif$",".envi",output_file_path)
-  terra::writeRaster(x = input_file,
-                     filename = output_file_path_envi,
-                     overwrite = T)
+  hdr_file_path <- gsub("\\.envi$",".hdr",output_file_path_envi)
+  if(!file.exists(hdr_file_path)){
+    #print raster
+    terra::writeRaster(x = input_file,
+                       filename = output_file_path_envi,
+                       overwrite = T)
+  }
   
   #write band names, wavelengths and fwhms
-  hdr_file_path <- gsub("\\.envi$",".hdr",output_file_path_envi)
-  
-  old_header <- read_ENVI_header(header_path = hdr_file_path)
-  
-  old_header <- old_header[!grepl(pattern = "band names",
-                                 x = old_header)]
-  
-  old_header <- old_header[!grepl(pattern = "wavelength",
-                                  x = old_header)]
-  
-  old_header <- old_header[!grepl(pattern = "fwhm",
-                                  x = old_header)]
-  
-  old_header <- old_header[!grepl(x = old_header,
-                                  pattern = "bbl")]
-  
-  file.remove(hdr_file_path)
-  
-  writeLines(text = old_header,
-             con = hdr_file_path)
-  
-  cat(paste0("band names = {",paste0(band_names, collapse = ", "), "}"),
-      file = hdr_file_path,
-      append = T)
-  
-  cat("\n", paste0("wavelength = {",paste0(band_wavelengths, collapse = ", "), "}"),
-      file = hdr_file_path,
-      append = T)
-  
-  cat("\n", paste0("wavelength units = Nanometers"),
-      file = hdr_file_path,
-      append = T)
-  
-  cat("\n", paste0("fwhm = {",paste0(band_fwhms, collapse = ", "), "}"),
-      file = hdr_file_path,
-      append = T)
-  
-  cat("\n", paste0("pristar_ver = {",pristar_version, "}"),
-      file = hdr_file_path,
-      append = T)
+  fill_ENVI_header(envi_header_path = hdr_file_path,
+                   band_names = band_names,
+                   band_wl = band_wavelengths,
+                   band_fwhm = band_fwhms,
+                   pristar_version = pristar_version)
   
   #remove the xml file
   file.remove(list.files(dirname(output_file_path),
                          pattern = "*.xml$",
                          full.names = T))
   
-  #read envi file and write over the tif file, setting TIFF date, names
-  read_envi <- set_TIFF_metadata(file_path = output_file_path_envi,
-                                  datetime = datetime,
-                                  band_names = band_names_for_tif)
-  
-  terra::writeRaster(read_envi,
-                     output_file_path,
-                     overwrite = T,
-                     wopt = wopt)
-  
+  #remove the ENVI file if it has been created
   file.remove(list.files(dirname(output_file_path),
                          pattern = "*.envi$",
                          full.names = T))
@@ -1640,8 +1491,8 @@ clean_folder_structure <- function(path){
   }
 }
 
-#compress_file ----
-compress_file <- function(file_path,
+#compress_TIFF_file ----
+compress_TIFF_file <- function(file_path,
                           wopt){
   raster_read = terra::rast(file_path)
   
@@ -1695,6 +1546,9 @@ fill_ENVI_header <- function(band_names=NULL,
                               band_wl=NULL,
                               band_fwhm=NULL,
                               pristar_version=NULL,
+                             coordinate_system_string=NULL,
+                             map_info = NULL,
+                             data_ignore_value=NULL,
                              envi_header_path){
   envi_header <- read_ENVI_header(envi_header_path)
   
@@ -1702,10 +1556,13 @@ fill_ENVI_header <- function(band_names=NULL,
     envi_header <- envi_header[!grepl(x = envi_header,
                                     pattern = "band names")]
     
-    envi_header <- c(envi_header,paste0("band names = {",paste0("B",band_names, collapse = ", "), "}"))
+    envi_header <- c(envi_header,paste0("band names = {",paste0(band_names, collapse = ", "), "}"))
   }
   
   if(!is.null(band_wl)){
+    envi_header <- envi_header[!grepl(x = envi_header,
+                                      pattern = "wavelength units")]
+    
     envi_header <- envi_header[!grepl(x = envi_header,
                                       pattern = "wavelength")]
     
@@ -1726,7 +1583,40 @@ fill_ENVI_header <- function(band_names=NULL,
     envi_header <- c(envi_header,paste0("pristar_ver = {",pristar_version, "}"))
   }
   
+  if(!is.null(coordinate_system_string)){
+    envi_header <- envi_header[!grepl(x = envi_header,
+                                      pattern = "coordinate system string")]
+    
+    envi_header <- c(envi_header,paste0("coordinate system string = {",coordinate_system_string, "}"))
+  }
+  
+  if(!is.null(map_info)){
+    envi_header <- envi_header[!grepl(x = envi_header,
+                                      pattern = "map info")]
+    
+    envi_header <- c(envi_header,paste0("map info = {",map_info, "}"))
+  }
+  
+  if(!is.null(data_ignore_value)){
+    envi_header <- envi_header[!grepl(x = envi_header,
+                                      pattern = "data ignore value")]
+    
+    envi_header <- envi_header[!grepl(x = envi_header,
+                                      pattern = "no data value")]
+    
+    envi_header <- c(envi_header,paste0("data ignore value = ",data_ignore_value))
+  }
+  
   writeLines(text = envi_header,
              con = envi_header_path,
              sep = '\n')
 }
+
+
+
+
+
+
+
+
+
