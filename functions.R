@@ -303,7 +303,8 @@ isofit_atcor <- function(output_file_path,
                          pristar_version,
                          dtm_path,
                          PRISMA_angle_info,
-                         aod_fixed){
+                         aod_fixed,
+                         save_steps){
   #####################
   ####### Creation of RDN file
   #####################
@@ -521,7 +522,7 @@ isofit_atcor <- function(output_file_path,
   
   #ISSUE: we want to copy dates from RDN file, they are not safely stored in the RFL file
   file.copy(from = gsub("*.hdr$",".aux.json",rdn_hdr_file_path),
-            to = gsub("*.tif$",".envi.aux.json",output_file_path)) 
+            to = gsub("*.tif$",".envi.aux.json",output_file_path))
 }
 
 #run_ISOFIT ----
@@ -549,10 +550,11 @@ cloud_mask <- function(cloud_path,
                                          erosion_first = T, 
                                          nt = 1)
   
-  terra::writeRaster(x = cloud_dil, 
-                     filename = base::gsub("*FULL.tif$","cloudmask.tif",full_path),
-                     overwrite = T,
-                     wopt = wopt)
+  terra::mask(x = cloud_dil,
+              mask = terra::rast(full_path)[[1]],
+              filename = base::gsub("*FULL.tif$","cloudmask.tif",full_path),
+              overwrite = T,
+              wopt = wopt)
   
   file.remove(list.files(path = dirname(full_path),
                          pattern = "*.xml$",
@@ -1192,7 +1194,8 @@ add_PRISMA_metadata <- function(output_file_path,
                                 PRISMA_wvl_info, #here I get the wavelength of the not smoothed
                                 full_230_bands,
                                 pristar_version,
-                                wopt
+                                wopt,
+                                save_steps
                                 ){
   
   processing <- tools::file_path_sans_ext(strsplit(basename(output_file_path),"_")[[1]][[length(strsplit(basename(output_file_path),"_")[[1]])]])
@@ -1612,9 +1615,49 @@ fill_ENVI_header <- function(band_names=NULL,
              sep = '\n')
 }
 
+clean_output_folder <- function(save_side,
+                                output_file_path,
+                                read_folder = F){
+  if(!save_side){
+    all_files <- list.files(dirname(output_file_path),
+                            full.names = T,
+                            include.dirs = F)
+    if(read_folder){
+      keep_files <- c(list.files(dirname(output_file_path),
+                               pattern = "*FULL.tif$",
+                               full.names = T,
+                               include.dirs = F),
+                      list.files(dirname(output_file_path),
+                                 pattern = "*cloudmask.tif$",
+                                 full.names = T,
+                                 include.dirs = F))
+    }else{
+      keep_files <- list.files(dirname(output_file_path),
+                               pattern = tools::file_path_sans_ext(basename(output_file_path)),
+                               full.names = T,
+                               include.dirs = F)
+    }
+    lapply(all_files[! all_files %in% keep_files], file.remove)
+    all_files <- list.files(dirname(output_file_path),
+                            full.names = T,
+                            include.dirs = T)
+    lapply(all_files[! all_files %in% keep_files], unlink, recursive = T)
+  }
+}
 
-
-
+clean_inter_steps <- function(save_steps,
+                              out_folder,
+                              current_operation){
+  if(!save_steps){
+    list_of_steps = list.dirs(out_folder, recursive = F)
+    last_step = list_of_steps[grepl(pattern = current_operation, x = basename(list_of_steps))]
+    first_step = list_of_steps[grepl(pattern = "0_read", x = basename(list_of_steps))]
+    remove_list = list_of_steps[!list_of_steps %in% c(last_step,first_step)]
+    lapply(remove_list, function(x){
+      unlink(x, recursive = TRUE) 
+    })
+  }
+}
 
 
 

@@ -30,6 +30,7 @@ full_230_bands <- pristar_config$INTERPOLATE_BAD_BANDS
 bands_for_coreg <- pristar_config$BAND_FOR_COREGISTRATION
 prisma_res <- pristar_config$RESOLUTION
 save_steps <- pristar_config$SAVE_STEPS
+save_side <- pristar_config$SAVE_SIDE
 shift_x <- pristar_config$SHIFT_X
 shift_y <- pristar_config$SHIFT_Y
 n_threads <- as.integer(Sys.getenv("N_CPUS"))
@@ -382,7 +383,8 @@ PRISTAR_processing <- function(root_folder,
                n_threads = n_threads,
                aod_fixed = aod_fixed,
                pristar_version = pristar_version,
-               dtm_path = dtm_path)
+               dtm_path = dtm_path,
+               save_steps = save_steps)
         
       }
       
@@ -397,20 +399,24 @@ PRISTAR_processing <- function(root_folder,
                             wopt = wopt,
                             save_steps = save_steps)
       
+        
+      #we remove intermediate steps if the "save_side" parameter is disabled
+        clean_output_folder(save_side = save_side,
+                            output_file_path = output_file_path)
     }
     invisible(gc())
   }
   
   #if user asked not to save intermediate steps
-  if(!save_steps){
-    list_of_steps = list.dirs(out_folder, recursive = F)
-    last_step = list_of_steps[grepl(pattern = current_operation, x = basename(list_of_steps))]
-    first_step = list_of_steps[grepl(pattern = "0_read", x = basename(list_of_steps))]
-    remove_list = list_of_steps[!list_of_steps %in% c(last_step,first_step)]
-    lapply(remove_list, function(x){
-      unlink(x, recursive = TRUE) 
-    })
-  }
+  clean_inter_steps(save_steps = save_steps,
+                    out_folder = out_folder,
+                    current_operation = current_operation)
+  
+  #if user asked not to save side files for the reading folder we can now, after all steps,
+  #to clean that folder
+  clean_output_folder(save_side = save_side,
+                      output_file_path = get_starting_prisma_image(unchained_out_folder = unchained_out_folder),
+                      read_folder = T)
   
   invisible(gc())
   
